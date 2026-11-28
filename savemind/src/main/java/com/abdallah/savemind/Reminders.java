@@ -17,12 +17,20 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Calendar;
+import java.util.HashSet;
+import java.util.Set;
 
-/** Deadline reminders: one scheduled job per link, firing at 9:00 on the chosen day before the deadline. */
+/**
+ * Deadline reminders: one scheduled job per link, firing at 9:00 on the chosen day before the deadline,
+ * and one more per link for its preparation steps, firing at 9:00 the day before each step's date.
+ */
 final class Reminders {
 
     static final String CHANNEL = "deadlines";
     private static final int JOB_BASE = 100_000;
+    private static final int STEP_JOB_BASE = 200_000;
+    private static final int STEP_NOTE_BASE = 300_000;
+    private static final String SENT_PREFS = "step_reminders";
     private static final long DAY = 24L * 60 * 60 * 1000;
 
     private Reminders() {}
@@ -30,6 +38,7 @@ final class Reminders {
     /** Schedules, reschedules or cancels the reminder for one link to match its current fields. */
     static void schedule(Context context, JSONObject link) {
         if (link == null) return;
+        scheduleSteps(context, link);
         JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (js == null) return;
         long id = link.optLong("id");
@@ -56,6 +65,129 @@ final class Reminders {
     static void scheduleAll(Context context) {
         JSONArray links = Db.get(context).pendingReminders();
         for (int i = 0; i < links.length(); i++) schedule(context, links.optJSONObject(i));
+        JSONArray all = Db.get(context).allLinks();
+        for (int i = 0; i < all.length(); i++) scheduleSteps(context, all.optJSONObject(i));
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    /** Schedules the next step reminder for a link, or cancels it when no dated step is pending. */
+    static void scheduleSteps(Context context, JSONObject link) {
+        JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (js == null) return;
+        long id = link.optLong("id");
+        int jobId = (int) (STEP_JOB_BASE + id);
+        long next = -1;
+        if (link.optLong("archived") != 1) {
+            Set<String> sent = sent(context);
+            JSONArray steps = link.optJSONArray("steps");
+            for (int i = 0; steps != null && i < steps.length(); i++) {
+                JSONObject st = steps.optJSONObject(i);
+                long at = stepFireTime(st);
+                if (at < 0 || sent.contains(stepKey(link, st))) continue;
+                if (next < 0 || at < next) next = at;
+            }
+        }
+        if (next < 0) {
+            js.cancel(jobId);
+            return;
+        }
+        PersistableBundle extras = new PersistableBundle();
+        extras.putLong("linkId", id);
+        extras.putInt("steps", 1);
+        JobInfo.Builder b = new JobInfo.Builder(jobId, new ComponentName(context, ReminderJobService.class))
+                .setPersisted(true)
+                .setExtras(extras)
+                .setMinimumLatency(Math.max(0, next - System.currentTimeMillis()));
+        try {
+            js.schedule(b.build());
+        } catch (RuntimeException ignored) {
+            // best effort
+        }
+    }
+
+    /** 9:00 the day before an unfinished step's date; -1 when done, undated or already too late. */
+    static long stepFireTime(JSONObject st) {
+        if (st == null || st.optInt("d") == 1) return -1;
+        long due = dueMillis(st.optString("due", ""));
+        if (due < 0 || daysLeft(due) < 1) return -1;
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(due);
+        c.add(Calendar.DAY_OF_MONTH, -1);
+        c.set(Calendar.HOUR_OF_DAY, 9);
+        return c.getTimeInMillis();
+    }
+
+    static long dueMillis(String due) {
+        if (due == null || !due.matches("\\d{4}-\\d{2}-\\d{2}")) return -1;
+        Calendar c = Calendar.getInstance();
+        c.clear();
+        c.set(Integer.parseInt(due.substring(0, 4)), Integer.parseInt(due.substring(5, 7)) - 1,
+                Integer.parseInt(due.substring(8, 10)), 0, 0, 0);
+        return c.getTimeInMillis();
+    }
+
+    private static String stepKey(JSONObject link, JSONObject st) {
+        return link.optString("uid", String.valueOf(link.optLong("id"))) + "|" + st.optString("due") + "|" + st.optString("t");
+    }
+
+    private static Set<String> sent(Context context) {
+        return new HashSet<>(context.getSharedPreferences(SENT_PREFS, Context.MODE_PRIVATE)
+                .getStringSet("sent", new HashSet<String>()));
+    }
+
+    /** Notifies the steps due tomorrow that have not been notified yet, then schedules the next one. */
+    static void fireSteps(Context context, long linkId) {
+        Db db = Db.get(context);
+        JSONObject link = db.getLink(linkId);
+        if (link == null) return;
+        Set<String> sent = sent(context);
+        JSONArray steps = link.optJSONArray("steps");
+        StringBuilder body = new StringBuilder();
+        String first = null;
+        int count = 0;
+        long now = System.currentTimeMillis();
+        for (int i = 0; steps != null && i < steps.length(); i++) {
+            JSONObject st = steps.optJSONObject(i);
+            long at = stepFireTime(st);
+            String key = st == null ? null : stepKey(link, st);
+            if (at < 0 || at > now + 60_000 || sent.contains(key)) continue;
+            sent.add(key);
+            count++;
+            if (first == null) first = st.optString("t");
+            if (body.length() > 0) body.append('\n');
+            body.append("• ").append(st.optString("t"));
+        }
+        if (count > 0 && link.optLong("archived") != 1) {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                ensureChannel(context, nm);
+                String opp = link.isNull("title") ? UrlUtil.domain(link.optString("url")) : link.optString("title");
+                String title = count == 1 ? "Tomorrow: " + first : count + " steps due tomorrow";
+                Intent open = new Intent(context, MainActivity.class);
+                open.putExtra(MainActivity.EXTRA_ROUTE, "#/link/" + linkId);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent pi = PendingIntent.getActivity(context, (int) (STEP_NOTE_BASE + linkId), open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(context, CHANNEL)
+                        : new Notification.Builder(context);
+                nb.setSmallIcon(R.drawable.ic_notify)
+                        .setContentTitle(title)
+                        .setContentText(opp)
+                        .setStyle(new Notification.BigTextStyle().bigText((count == 1 ? "" : body + "\n") + opp))
+                        .setContentIntent(pi)
+                        .setAutoCancel(true)
+                        .setColor(0xFF2446E0);
+                try {
+                    nm.notify((int) (STEP_NOTE_BASE + linkId), nb.build());
+                } catch (SecurityException ignored) {
+                    // notifications not allowed
+                }
+            }
+        }
+        context.getSharedPreferences(SENT_PREFS, Context.MODE_PRIVATE).edit().putStringSet("sent", sent).apply();
+        scheduleSteps(context, link);
     }
 
     /** When the reminder should fire, or -1 when there is nothing to remind about. */

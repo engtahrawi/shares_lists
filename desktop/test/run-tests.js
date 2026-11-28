@@ -232,6 +232,32 @@ function device(url) {
     assert.strictEqual(s.data.links[0].progress, 'From the Mac');
   });
 
+  await test('step dates are kept and remind the day before at 9:00', async () => {
+    const { Reminders, stepFireTime } = require('../backend/reminders');
+    const { createBridge } = require('../backend/bridge');
+    const ymd = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    const fired = [];
+    const rem = new Reminders(A.store, (title, body, id) => fired.push({ title, body, id }));
+    const bridge = createBridge({ store: A.store, analyzer: { kick() {} }, reminders: rem, sync: A.sync, platform: {}, version: 't' });
+    const id = A.store.insertLink('https://example.org/steps', '', 'SaveMind', null);
+    bridge.setSteps(id, JSON.stringify([{ t: 'Due tomorrow', d: 0, due: ymd(1) }, { t: 'Due in 10 days', d: 0, due: ymd(10) },
+      { t: 'Done already', d: 1, due: ymd(1) }, { t: 'Bad date', d: 0, due: 'soon' }, { t: 'No date', d: 0 }]));
+    const steps = A.store.getLink(id).steps;
+    assert.strictEqual(steps[0].due, ymd(1));
+    assert.strictEqual(steps[3].due, undefined);
+    const at = new Date(stepFireTime(steps[1]));
+    assert.strictEqual(at.getHours(), 9);
+    assert.strictEqual(Math.round((new Date(steps[1].due.replace(/-/g, '/')).getTime() - at.setHours(0, 0, 0, 0)) / 86400000), 1);
+    assert.strictEqual(stepFireTime(steps[2]), -1);
+    rem.fireSteps(id);
+    assert.strictEqual(fired.length, 1);
+    assert.strictEqual(fired[0].title, 'Tomorrow: Due tomorrow');
+    rem.fireSteps(id);
+    assert.strictEqual(fired.length, 1, 'a step is reminded once');
+    for (const t of rem.timers.values()) clearTimeout(t);
+    for (const t of rem.stepTimers.values()) clearTimeout(t);
+  });
+
   srv.server.close();
   console.log(failures ? '\n' + failures + ' FAILED' : '\nall passed');
   process.exit(failures ? 1 : 0);

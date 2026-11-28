@@ -129,11 +129,15 @@ function createBridge(ctx) {
       try { input = JSON.parse(json); } catch (e) { return; }
       const clean = [];
       for (const o of Array.isArray(input) ? input : []) {
-        if (clean.length >= 20 || !o) continue;
+        if (clean.length >= 40 || !o) continue;
         const t = String(o.t || '').trim();
-        if (t) clean.push({ t: t.slice(0, 120), d: o.d === 1 ? 1 : 0 });
+        if (!t) continue;
+        const st = { t: t.slice(0, 200), d: o.d === 1 ? 1 : 0 };
+        if (typeof o.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.due)) st.due = o.due;
+        clean.push(st);
       }
       store.updateLink(id, { steps: clean, steps_locked: 1 });
+      reminders.schedule(store.getLink(id));
     },
 
     setCountries(id, json) {

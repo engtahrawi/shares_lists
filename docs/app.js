@@ -38,6 +38,7 @@
     plusSm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     planner: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h3M8 17h6"/></svg>',
     grip: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+    cal: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
     chevron: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
     searchSm: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
     link: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>'
@@ -830,21 +831,146 @@
             + '<span class="pgrip" data-i="' + i + '" title="Drag to reorder" aria-hidden="true">' + I.grip + '</span>'
             + '<button class="pcheck' + (st.d ? ' on' : '') + '" data-act="stepToggle" data-id="' + l.id + '" data-i="' + i
             + '" role="checkbox" aria-checked="' + !!st.d + '" aria-label="' + esc(st.t) + '">' + (st.d ? '✓' : '') + '</button>'
-            + '<button class="ptext grow" data-act="stepEdit" data-id="' + l.id + '" data-i="' + i + '" dir="auto" title="Edit step">' + esc(st.t) + '</button>'
+            + '<div class="pmain grow"><button class="ptext" data-act="stepEdit" data-id="' + l.id + '" data-i="' + i + '" dir="auto" title="Edit step">' + esc(st.t) + '</button>'
+            + (st.due ? dueChip(st, l.id, i) : '') + '</div>'
             + '<button class="pdel" data-act="stepRemove" data-id="' + l.id + '" data-i="' + i + '" aria-label="Remove step">×</button></div>';
         }).join('') + '</div>';
       } else {
         h += '<p class="s">No preparation steps yet.' + (p.known ? '' : canAnalyze() ? ' Analyze again from the ⋯ menu, or add your own.' : ' Add your own.') + '</p>';
       }
-      h += '<div class="row between wrap"><button class="link" style="text-align:start" data-act="stepAdd" data-id="' + l.id + '">+ Add step</button>'
+      h += '<div class="row between wrap"><button class="link" style="text-align:start" data-act="stepAdd" data-id="' + l.id + '">+ Add steps</button>'
         + '<button class="link" style="color:var(--muted-2)" data-act="editEffort" data-id="' + l.id + '">Edit work estimate</button></div></div>';
     }
     return h + '</section>';
   }
 
+  /** A copy of a link's steps in the saved shape: { t: text, d: 0|1, due: "YYYY-MM-DD" (optional) }. */
+  function copySteps(l) {
+    return stepsOf(l).map(function (x) {
+      var o = { t: x.t, d: x.d ? 1 : 0 };
+      if (validDue(x.due)) o.due = x.due;
+      return o;
+    });
+  }
+  function validDue(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function dueMs(s) { var p = s.split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getTime(); }
+  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  /** The date chip under a step: red when late or due within a day, amber within a week. */
+  function dueChip(st, linkId, i) {
+    var ms = dueMs(st.due);
+    var days = Math.round((ms - startOfDay(Date.now())) / DAY);
+    var d = new Date(ms);
+    var date = MONTHS[d.getMonth()] + ' ' + d.getDate() + (d.getFullYear() !== new Date().getFullYear() ? ', ' + d.getFullYear() : '');
+    var tone = st.d ? 'done' : days < 0 ? 'late' : days <= 1 ? 'urgent' : days <= 7 ? 'soon' : '';
+    var label = st.d ? date : days < 0 ? 'Overdue · ' + date : days === 0 ? 'Today · ' + date : days === 1 ? 'Tomorrow · ' + date : date;
+    return '<button class="pdue ' + tone + '" data-act="stepEdit" data-id="' + linkId + '" data-i="' + i + '" aria-label="Due ' + esc(date) + ', edit">' + I.cal + esc(label) + '</button>';
+  }
+
+  // ------------------------------------------------ pasted task lists -> steps with dates
+  var MONTH_WORDS = {
+    jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3, may: 4, jun: 5, june: 5,
+    jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10,
+    dec: 11, december: 11,
+    'يناير': 0, 'كانون الثاني': 0, 'فبراير': 1, 'شباط': 1, 'مارس': 2, 'آذار': 2, 'اذار': 2, 'أبريل': 3, 'ابريل': 3,
+    'نيسان': 3, 'مايو': 4, 'أيار': 4, 'ايار': 4, 'يونيو': 5, 'يونيه': 5, 'حزيران': 5, 'يوليو': 6, 'يوليه': 6,
+    'تموز': 6, 'أغسطس': 7, 'اغسطس': 7, 'آب': 7, 'سبتمبر': 8, 'أيلول': 8, 'ايلول': 8, 'أكتوبر': 9, 'اكتوبر': 9,
+    'تشرين الأول': 9, 'تشرين الاول': 9, 'نوفمبر': 10, 'تشرين الثاني': 10, 'ديسمبر': 11, 'كانون الأول': 11, 'كانون الاول': 11
+  };
+  var MONTH_RE = Object.keys(MONTH_WORDS).sort(function (a, b) { return b.length - a.length; })
+    .map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|');
+  var DATE_PATTERNS = [
+    { re: new RegExp('(\\d{4})-(\\d{1,2})-(\\d{1,2})(?!\\d)', 'g'), y: 1, m: 2, d: 3 },
+    { re: new RegExp('(^|[^A-Za-z])(' + MONTH_RE + ')\\.?\\s+(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?:,?\\s+(\\d{4})(?!\\d))?', 'gi'), mw: 2, d: 3, y: 4, lead: 1 },
+    { re: new RegExp('(^|[^\\d])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(' + MONTH_RE + ')\\.?,?(?:\\s+(\\d{4})(?!\\d))?', 'gi'), d: 2, mw: 3, y: 4, lead: 1 },
+    { re: new RegExp('(^|[^\\d])(\\d{1,2})[/.](\\d{1,2})[/.](\\d{4})(?!\\d)', 'g'), d: 2, m: 3, y: 4, lead: 1 }
+  ];
+
+  /** The last date written in a line, as { due, start, end } (the text span to remove), or null. */
+  function findDate(line) {
+    var best = null;
+    DATE_PATTERNS.forEach(function (p) {
+      p.re.lastIndex = 0;
+      var m;
+      while ((m = p.re.exec(line))) {
+        var lead = p.lead ? m[p.lead].length : 0;
+        var month = p.mw ? MONTH_WORDS[m[p.mw].toLowerCase()] : Number(m[p.m]) - 1;
+        var day = Number(m[p.d]);
+        var year = m[p.y] ? Number(m[p.y]) : 0;
+        if (month === undefined || month < 0 || month > 11 || day < 1 || day > 31) continue;
+        if (!year) {
+          var now = new Date();
+          year = now.getFullYear();
+          if (new Date(year, month, day).getTime() < startOfDay(Date.now()) - 60 * DAY) year++;
+        }
+        var dt = new Date(year, month, day);
+        if (dt.getMonth() !== month || year < 2000 || year > 2100) continue;
+        var start = m.index + lead, end = m.index + m[0].length;
+        if (!best || start > best.start) best = { due: ymd(dt.getTime()), start: start, end: end };
+      }
+    });
+    return best;
+  }
+
+  /** Turns pasted text (one task per line, a date anywhere in it) into steps. */
+  function parseSteps(text) {
+    var out = [];
+    String(text || '').split(/\r?\n/).forEach(function (raw) {
+      var line = raw.replace(/📅|🗓️?/g, ' ').trim();
+      if (!line) return;
+      var done = 0;
+      line = line.replace(/^\s*(?:[-*•▪◦·]|\d{1,2}[.)]|\[\s*\])\s+/, '');
+      if (/^\s*\[[xX✓]\]\s*/.test(line) || /[✓✔]/.test(line)) { done = 1; line = line.replace(/^\s*\[[xX✓]\]\s*/, '').replace(/[✓✔]/g, ''); }
+      var dm = /\(\s*(?:done|completed|finished|تم|انتهى)([^)]*)\)/i.exec(line);
+      if (dm) done = 1;
+      var found = findDate(line);
+      var due = found ? found.due : null;
+      if (found) line = line.slice(0, found.start) + ' ' + line.slice(found.end);
+      line = line.replace(/\(\s*(?:done|completed|finished|تم|انتهى)[^)]*\)/ig, ' ')
+        .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim()
+        .replace(/[\s:–—,@-]+$/, '').replace(/\s+(?:by|on|due|before)$/i, '').replace(/^[\s:–—,-]+/, '').trim();
+      if (!line) {
+        // A line holding only a date belongs to the task above it.
+        if (due && out.length && !out[out.length - 1].due) out[out.length - 1].due = due;
+        return;
+      }
+      var st = { t: line.slice(0, 200), d: done };
+      if (due) st.due = due;
+      out.push(st);
+    });
+    return out;
+  }
+
+  function stepSheet(l, si) {
+    var cur = stepsOf(l)[si];
+    if (!cur) return;
+    var html = '<p class="h2">Edit step</p>'
+      + '<label class="lbl" for="sText">Step</label><textarea id="sText" class="inp" dir="auto" rows="2">' + esc(cur.t) + '</textarea>'
+      + '<label class="lbl" for="sDue">Deadline</label><div class="row" style="gap:8px"><input id="sDue" class="inp grow" type="date" value="' + (validDue(cur.due) ? cur.due : '') + '">'
+      + '<button class="btn sec" id="sClear" type="button">No date</button></div>'
+      + '<p class="src">You get a reminder the day before, at 9:00.</p>'
+      + '<div class="row"><button class="btn sec flex1" data-act="sheetCancel">Cancel</button><button class="btn pri flex1" id="sOk">Save</button></div>';
+    openSheet(html, function (sheet) {
+      sheet.querySelector('#sClear').addEventListener('click', function () { sheet.querySelector('#sDue').value = ''; });
+      sheet.querySelector('#sOk').addEventListener('click', function () {
+        var t = sheet.querySelector('#sText').value.replace(/\s+/g, ' ').trim();
+        var due = sheet.querySelector('#sDue').value;
+        if (!t) { toast('A step needs some text. Use × to remove it.'); return; }
+        closeSheet();
+        var steps = copySteps(l);
+        if (!steps[si]) return;
+        steps[si].t = t.slice(0, 200);
+        if (validDue(due)) steps[si].due = due; else delete steps[si].due;
+        l.steps = steps;
+        SM.setSteps(l.id, JSON.stringify(steps));
+        render(false);
+      });
+    });
+  }
+
   /** Moves a preparation step to a new position and saves the order. */
   function moveStep(l, from, to) {
-    var steps = stepsOf(l).map(function (x) { return { t: x.t, d: x.d ? 1 : 0 }; });
+    var steps = copySteps(l);
     if (from < 0 || from >= steps.length || to < 0 || to >= steps.length || from === to) return;
     var s = steps.splice(from, 1)[0];
     steps.splice(to, 0, s);
@@ -2051,7 +2177,7 @@
       case 'stepToggle': case 'stepRemove': {
         if (!l) break;
         var i = Number(el.getAttribute('data-i'));
-        var steps = stepsOf(l).map(function (x) { return { t: x.t, d: x.d ? 1 : 0 }; });
+        var steps = copySteps(l);
         if (act === 'stepToggle') {
           var st = steps.splice(i, 1)[0];
           st.d = st.d ? 0 : 1;
@@ -2083,26 +2209,25 @@
         break;
       case 'stepEdit': {
         if (!l) break;
-        var si = Number(el.getAttribute('data-i'));
-        var cur = stepsOf(l)[si];
-        if (!cur) break;
-        promptSheet({ title: 'Edit step', value: cur.t, placeholder: 'Step', ok: 'Save' }, function (v) {
-          if (!v.trim()) { toast('A step needs some text. Use × to remove it.'); return; }
-          var steps = stepsOf(l).map(function (x) { return { t: x.t, d: x.d ? 1 : 0 }; });
-          if (!steps[si]) return;
-          steps[si].t = v.trim().slice(0, 200);
-          l.steps = steps;
-          SM.setSteps(id, JSON.stringify(steps));
-          render(false);
-        });
+        stepSheet(l, Number(el.getAttribute('data-i')));
         break;
       }
       case 'stepAdd':
-        promptSheet({ title: 'Add step', placeholder: 'e.g. Ask for a recommendation letter', ok: 'Add' }, function (v) {
-          if (!v.trim() || !l) return;
-          var steps = stepsOf(l).map(function (x) { return { t: x.t, d: x.d ? 1 : 0 }; });
-          steps.push({ t: v.trim(), d: 0 });
+        promptSheet({ title: 'Add steps', multiline: true, ok: 'Add',
+          hint: 'One step per line. A date in the line becomes its deadline (Dec 10, 2026 · 10 Dec · 2026-12-10), and "(done …)" marks it finished. You get a reminder the day before.',
+          placeholder: 'Send the English waiver request: Dec 10, 2026\nConfirm two referees: Jan 8, 2027' }, function (v) {
+          if (!l) return;
+          var added = parseSteps(v);
+          if (!added.length) return;
+          var steps = copySteps(l);
+          var open = steps.filter(function (x) { return !x.d; });
+          var done = steps.filter(function (x) { return x.d; });
+          steps = open.concat(added.filter(function (x) { return !x.d; }), done, added.filter(function (x) { return x.d; })).slice(0, 40);
+          l.steps = steps;
           SM.setSteps(id, JSON.stringify(steps));
+          render(false);
+          var dated = added.filter(function (x) { return x.due; }).length;
+          toast('Added ' + added.length + ' step' + (added.length === 1 ? '' : 's') + (dated ? ', ' + dated + ' with a deadline' : ''));
         });
         break;
       case 'allDeadlines': searchState = { q: '', filter: 'deadline' }; goTab('#/search'); break;

@@ -512,18 +512,22 @@ public class MainActivity extends Activity {
             try {
                 JSONArray in = new JSONArray(json);
                 JSONArray clean = new JSONArray();
-                for (int i = 0; i < in.length() && clean.length() < 20; i++) {
+                for (int i = 0; i < in.length() && clean.length() < 40; i++) {
                     JSONObject o = in.optJSONObject(i);
                     if (o == null) continue;
                     String t = o.optString("t").trim();
                     if (t.isEmpty()) continue;
-                    if (t.length() > 120) t = t.substring(0, 120);
-                    clean.put(new JSONObject().put("t", t).put("d", o.optInt("d") == 1 ? 1 : 0));
+                    if (t.length() > 200) t = t.substring(0, 200);
+                    JSONObject st = new JSONObject().put("t", t).put("d", o.optInt("d") == 1 ? 1 : 0);
+                    String due = o.optString("due", "");
+                    if (due.matches("\\d{4}-\\d{2}-\\d{2}")) st.put("due", due);
+                    clean.put(st);
                 }
                 ContentValues v = new ContentValues();
                 v.put("steps", clean.toString());
                 v.put("steps_locked", 1);
                 db().updateLink(id, v);
+                Reminders.schedule(MainActivity.this, db().getLink(id));
             } catch (JSONException ignored) {
                 // malformed input from the page is ignored
             }
