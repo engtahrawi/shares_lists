@@ -549,7 +549,8 @@
     var g = countryGroups().filter(function (x) { return x.code === code; })[0];
     var links = g ? g.links : [];
     var open = links.filter(isOpen);
-    var shown = (countryFilter === 'open' && code !== 'NONE' ? open : links).slice().sort(function (a, b) {
+    var finished = links.filter(isDone).sort(function (a, b) { return b.completed_at - a.completed_at; });
+    var shown = (countryFilter === 'open' && code !== 'NONE' ? open : links.filter(function (l) { return !isDone(l); })).slice().sort(function (a, b) {
       var ah = hasDeadline(a), bh = hasDeadline(b);
       if (ah !== bh) return ah ? -1 : 1;
       return ah ? byDeadline(a, b) : b.saved_at - a.saved_at;
@@ -565,16 +566,27 @@
       h += '<div class="row" style="gap:6px"><button class="chip' + (countryFilter === 'open' ? ' ink' : '') + '" data-act="countryFilter" data-v="open">Open (' + open.length + ')</button>'
         + '<button class="chip' + (countryFilter === 'all' ? ' ink' : '') + '" data-act="countryFilter" data-v="all">All (' + links.length + ')</button></div>';
     }
-    if (!shown.length) return h + '<div class="empty"><p class="s">' + (links.length ? 'All of them have closed. Switch to All to see them.' : 'Nothing here yet.') + '</p></div></div>';
-    h += '<div class="dlist">' + shown.map(function (l) {
+    function countryRow(l) {
       var others = countriesOf(l).filter(function (c) { return c !== code; });
       var col = collectionById(l.collection_id);
       var sub = (col ? col.name : 'Inbox') + (others.length ? ' · also ' + others.map(countryName).join(', ') : '');
       var p = planOf(l);
       return '<button class="drow" data-act="open" data-id="' + l.id + '">' + (hasDeadline(l) ? dateTile(l, false) : thumb(l))
         + '<div class="col grow"><p class="t clamp2" dir="auto">' + esc(titleOf(l)) + '</p><span class="src" dir="auto">' + esc(sub) + '</span></div>'
-        + (p ? startChip(p) : '') + '</button>';
-    }).join('') + '</div>';
+        + (p ? startChip(p) : isDone(l) ? '<span class="chip donechip">✓ Complete</span>' : '') + '</button>';
+    }
+    if (!shown.length) {
+      h += '<div class="empty"><p class="s">' + (!links.length ? 'Nothing here yet.' : finished.length === links.length ? 'Everything here is complete.'
+        : countryFilter === 'open' ? 'All of them have closed. Switch to All to see them.' : 'Nothing here yet.') + '</p></div>';
+    } else {
+      h += '<div class="dlist">' + shown.map(countryRow).join('') + '</div>';
+    }
+    if (finished.length) {
+      var key = 'country:' + code, openDone = !!doneOpen[key];
+      h += '<button class="donehead" data-act="doneToggle" data-v="' + esc(key) + '" aria-expanded="' + openDone + '">'
+        + '<span class="chev' + (openDone ? ' open' : '') + '">' + I.chevron + '</span><span class="grow">Completed</span><span class="sbadge done">' + finished.length + '</span></button>';
+      if (openDone) h += '<div class="dlist">' + finished.map(countryRow).join('') + '</div>';
+    }
     return h + '</div>';
   }
 
@@ -700,7 +712,7 @@
   }
 
   function startChip(p) {
-    if (p.group === 'completed') return '<span class="dchip done">✓ Completed</span>';
+    if (p.group === 'completed') return '<span class="dchip done">✓ Complete</span>';
     if (p.group === 'missed') return '<span class="dchip closed">Closed</span>';
     if (p.group === 'today') return '<span class="dchip urgent">Start today</span>';
     return '<span class="dchip ' + (p.group === 'week' ? 'soon' : '') + '">Start ' + esc(shortDate(p.startBy)) + '</span>';
