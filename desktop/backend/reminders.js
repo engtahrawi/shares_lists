@@ -7,7 +7,7 @@ const MAX_TIMER = 2147000000; // setTimeout limit (about 24.8 days); longer wait
 function fireTime(link) {
   if (link.deadline_at == null) return -1;
   const days = link.remind_days || 0;
-  if (days <= 0 || link.reminded || link.archived) return -1;
+  if (days <= 0 || link.reminded || link.archived || link.completed_at) return -1;
   if (link.deadline_at <= Date.now()) return -1;
   const d = new Date(link.deadline_at);
   d.setDate(d.getDate() - days);
@@ -58,7 +58,7 @@ class Reminders {
     const old = this.stepTimers.get(link.id);
     if (old) clearTimeout(old);
     this.stepTimers.delete(link.id);
-    if (link.archived) return;
+    if (link.archived || link.completed_at) return;
     const sent = this.sentSteps();
     let next = -1;
     for (const st of Array.isArray(link.steps) ? link.steps : []) {
@@ -89,7 +89,7 @@ class Reminders {
       due.push(st.t);
     }
     if (sent.length > 500) sent.splice(0, sent.length - 500);
-    if (due.length && !l.archived) {
+    if (due.length && !l.archived && !l.completed_at) {
       const title = due.length === 1 ? 'Tomorrow: ' + due[0] : due.length + ' steps due tomorrow';
       this.notify(title, (due.length === 1 ? '' : due.map((t) => '• ' + t).join('\n') + '\n') + (l.title || l.url), linkId);
     }
@@ -130,7 +130,7 @@ class Reminders {
 
   fire(linkId) {
     const l = this.store.getLink(linkId);
-    if (!l || l.reminded || !(l.remind_days > 0) || l.archived) return;
+    if (!l || l.reminded || !(l.remind_days > 0) || l.archived || l.completed_at) return;
     if (l.deadline_at == null || l.deadline_at <= Date.now()) return;
     const left = daysLeft(l.deadline_at);
     const when = left <= 0 ? 'Deadline today' : left === 1 ? 'Deadline tomorrow' : 'Deadline in ' + left + ' days';

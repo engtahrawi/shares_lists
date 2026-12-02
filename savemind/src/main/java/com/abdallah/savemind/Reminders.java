@@ -78,7 +78,7 @@ final class Reminders {
         long id = link.optLong("id");
         int jobId = (int) (STEP_JOB_BASE + id);
         long next = -1;
-        if (link.optLong("archived") != 1) {
+        if (link.optLong("archived") != 1 && link.isNull("completed_at")) {
             Set<String> sent = sent(context);
             JSONArray steps = link.optJSONArray("steps");
             for (int i = 0; steps != null && i < steps.length(); i++) {
@@ -158,7 +158,7 @@ final class Reminders {
             if (body.length() > 0) body.append('\n');
             body.append("• ").append(st.optString("t"));
         }
-        if (count > 0 && link.optLong("archived") != 1) {
+        if (count > 0 && link.optLong("archived") != 1 && link.isNull("completed_at")) {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 ensureChannel(context, nm);
@@ -194,7 +194,7 @@ final class Reminders {
     static long fireTime(JSONObject link) {
         if (link.isNull("deadline_at")) return -1;
         int days = (int) link.optLong("remind_days");
-        if (days <= 0 || link.optLong("reminded") == 1 || link.optLong("archived") == 1) return -1;
+        if (days <= 0 || link.optLong("reminded") == 1 || link.optLong("archived") == 1 || !link.isNull("completed_at")) return -1;
         long deadline = link.optLong("deadline_at");
         if (deadline <= System.currentTimeMillis()) return -1;
         Calendar c = Calendar.getInstance();
@@ -212,7 +212,7 @@ final class Reminders {
         Db db = Db.get(context);
         JSONObject link = db.getLink(linkId);
         if (link == null || link.isNull("deadline_at") || link.optLong("remind_days") <= 0
-                || link.optLong("reminded") == 1 || link.optLong("archived") == 1) {
+                || link.optLong("reminded") == 1 || link.optLong("archived") == 1 || !link.isNull("completed_at")) {
             return;
         }
         long deadline = link.optLong("deadline_at");

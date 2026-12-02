@@ -435,7 +435,14 @@ public class MainActivity extends Activity {
                     else v.putNull("collection_id");
                     v.put("reviewed", 1);
                 }
-                if (v.size() > 0) db().updateLink(id, v);
+                if (in.has("completed")) {
+                    if (in.optBoolean("completed")) v.put("completed_at", System.currentTimeMillis());
+                    else v.putNull("completed_at");
+                }
+                if (v.size() > 0) {
+                    db().updateLink(id, v);
+                    if (in.has("completed")) Reminders.schedule(MainActivity.this, db().getLink(id));
+                }
             } catch (JSONException ignored) {
                 // malformed input from the page is ignored
             }

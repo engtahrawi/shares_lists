@@ -368,3 +368,17 @@ body.onboarding #view { width: 100%; }
 .pdue.urgent, .pdue.late { background: var(--red-soft); color: var(--red); }
 .pdue.late { font-weight: 700; }
 .pdue.done { background: transparent; padding-inline-start: 0; }
+
+/* Completed opportunities */
+.dtile.done { background: var(--green-soft); color: var(--green); }
+.dtile.big.done { background: var(--green); color: #fff; }
+.dchip.done { background: var(--green-soft); color: var(--green); }
+.dblock.done { border-color: #9CCFB0; }
+.dblock.done .dlabel { color: var(--green); }
+.cpill.done { background: var(--green-soft); color: var(--green); }
+.pnum.done { background: var(--green-soft); color: var(--green); }
+.doneband { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--green-soft); }
+.doneband .t { color: var(--green); }
+.dmark { width: 36px; height: 36px; border-radius: 50%; background: var(--green); color: #fff; font-weight: 800; font-size: 18px; display: flex; align-items: center; justify-content: center; flex: none; }
+.completebtn { width: 100%; min-height: 48px; background: var(--green-soft); color: var(--green); border: 1.5px solid #9CCFB0; font-weight: 700; }
+.completebtn:hover { background: #D3EDDD; }

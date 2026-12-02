@@ -61,6 +61,7 @@
   var dashTable = {};
   var paneId = null;
   var showMissed = false;
+  var showCompleted = false;
   var callbacks = {};
   var callbackSeq = 1;
 
@@ -156,8 +157,10 @@
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
   /** Countdown, tone and label for a link's deadline, or null when it has none. */
+  function isDone(l) { return !!l.completed_at; }
   function deadlineInfo(l) {
     if (!hasDeadline(l)) return null;
+    if (isDone(l)) return { passed: true, days: 0, tone: 'done', label: 'Completed' };
     var passed = l.deadline_at < Date.now();
     var days = Math.round((startOfDay(l.deadline_at) - startOfDay(Date.now())) / 86400000);
     var tone = passed ? 'closed' : days <= 3 ? 'urgent' : days <= 14 ? 'soon' : 'later';
@@ -193,7 +196,7 @@
 
   function upcomingDeadlines() {
     var now = Date.now();
-    return S.links.filter(function (l) { return !l.archived && hasDeadline(l) && l.deadline_at >= now; })
+    return S.links.filter(function (l) { return !l.archived && !isDone(l) && hasDeadline(l) && l.deadline_at >= now; })
       .sort(function (a, b) { return a.deadline_at - b.deadline_at; });
   }
 
@@ -205,11 +208,12 @@
       + deadlineChip(l) + '</button>';
   }
 
+  function expectsDeadline(l) { return l.content_type === 'opportunity' || l.content_type === 'event' || l.content_type === 'course'; }
+
   function deadlineBlock(l) {
     var info = deadlineInfo(l);
     if (!info) {
-      var expects = l.content_type === 'opportunity' || l.content_type === 'event' || l.content_type === 'course';
-      if (!expects) return '';
+      if (!expectsDeadline(l)) return '';
       return '<section class="dblock none" aria-label="Deadline"><div class="col grow"><span class="dlabel">Deadline</span>'
         + '<span class="s">' + (l.status === 'analyzed' || l.status === 'partial' ? 'No deadline found in this link.' : 'Not known yet.') + '</span></div>'
         + '<button class="btn sec" style="min-height:38px" data-act="deadline" data-id="' + l.id + '">Add deadline</button></section>';
@@ -516,7 +520,7 @@
     if (none.length) groups.push({ code: 'NONE', links: none });
     return groups;
   }
-  function isOpen(l) { return !hasDeadline(l) || l.deadline_at >= Date.now(); }
+  function isOpen(l) { return !isDone(l) && (!hasDeadline(l) || l.deadline_at >= Date.now()); }
   function nextClose(links) {
     var next = null;
     links.forEach(function (l) { if (hasDeadline(l) && l.deadline_at >= Date.now() && (next === null || l.deadline_at < next.deadline_at)) next = l; });
@@ -678,7 +682,7 @@
     var startBy = d.getTime();
     var today = startOfDay(Date.now());
     var steps = stepsOf(l), done = stepsDone(l);
-    var group = l.deadline_at < Date.now() ? 'missed' : startBy <= today ? 'today' : startBy < today + 7 * DAY ? 'week' : 'later';
+    var group = isDone(l) ? 'completed' : l.deadline_at < Date.now() ? 'missed' : startBy <= today ? 'today' : startBy < today + 7 * DAY ? 'week' : 'later';
     var remaining = steps.length ? effort * (1 - done / steps.length) : effort;
     return { known: known, effort: effort, startBy: startBy, group: group, steps: steps, done: done, remaining: remaining };
   }
@@ -690,11 +694,12 @@
 
   /** Open opportunities in the suggested working order. */
   function plannerOrder() {
-    return plannerItems().filter(function (x) { return x.p.group !== 'missed'; })
+    return plannerItems().filter(function (x) { return x.p.group !== 'missed' && x.p.group !== 'completed'; })
       .sort(function (a, b) { return a.p.startBy - b.p.startBy || a.l.deadline_at - b.l.deadline_at; });
   }
 
   function startChip(p) {
+    if (p.group === 'completed') return '<span class="dchip done">✓ Completed</span>';
     if (p.group === 'missed') return '<span class="dchip closed">Closed</span>';
     if (p.group === 'today') return '<span class="dchip urgent">Start today</span>';
     return '<span class="dchip ' + (p.group === 'week' ? 'soon' : '') + '">Start ' + esc(shortDate(p.startBy)) + '</span>';
@@ -800,6 +805,17 @@
         + list.map(function (x) { n++; return planRow(x, n); }).join('') + '</div>';
     });
 
+    var completed = S.links.filter(function (l) { return !l.archived && isDone(l); })
+      .sort(function (a, b) { return b.completed_at - a.completed_at; });
+    if (completed.length) {
+      h += '<button class="link" style="text-align:start;color:var(--green)" data-act="toggleCompleted">' + (showCompleted ? '▾' : '▸') + ' Completed (' + completed.length + ')</button>';
+      if (showCompleted) {
+        h += '<div class="dlist">' + completed.map(function (l) {
+          return '<button class="prow" data-act="open" data-id="' + l.id + '"><span class="pnum done">✓</span><div class="col grow" style="gap:3px"><div class="row between"><p class="t" dir="auto">'
+            + esc(titleOf(l)) + '</p></div><span class="src">Completed ' + esc(shortDate(l.completed_at)) + (hasDeadline(l) ? ' · deadline ' + esc(shortDate(l.deadline_at)) : '') + '</span></div></button>';
+        }).join('') + '</div>';
+      }
+    }
     if (missed.length) {
       h += '<button class="link" style="text-align:start;color:var(--muted-2)" data-act="toggleMissed">' + (showMissed ? '▾' : '▸') + ' Missed (' + missed.length + ')</button>';
       if (showMissed) {
@@ -1487,9 +1503,17 @@
         : needsCountry(l) ? '<button class="chip" data-act="countries" data-id="' + l.id + '">+ Country</button>' : '')
       + (l.archived ? '<span class="chip">Archived</span>' : '') + '</div>';
 
+    if (isDone(l)) {
+      h += '<section class="doneband" aria-label="Completed"><span class="dmark">✓</span><div class="col grow" style="gap:2px"><span class="t">Completed</span>'
+        + '<span class="src">' + esc(WEEKDAYS[new Date(l.completed_at).getDay()] + ', ' + shortDate(l.completed_at) + ' ' + new Date(l.completed_at).getFullYear()) + '</span></div>'
+        + '<button class="btn sec" style="min-height:36px;padding:0 12px" data-act="uncomplete" data-id="' + l.id + '">Undo</button></section>';
+    }
     h += progressBlock(l);
     h += deadlineBlock(l);
     h += planSection(l);
+    if (!isDone(l) && (expectsDeadline(l) || hasDeadline(l))) {
+      h += '<button class="btn completebtn" data-act="complete" data-id="' + l.id + '">✓ Mark as completed</button>';
+    }
 
     if (l.status === 'queued' || l.status === 'processing') {
       h += '<div class="card"><span class="lbl">Brief by Claude</span>';
@@ -1983,6 +2007,7 @@
       + '<button class="opt" data-act="share" data-id="' + id + '">Share link</button>'
       + '<button class="opt" data-act="copy" data-id="' + id + '">Copy link</button>'
       + (canAnalyze() ? '<button class="opt" data-act="retry" data-id="' + id + '">Analyze again</button>' : '')
+      + (expectsDeadline(l) || hasDeadline(l) ? '<button class="opt" data-act="' + (isDone(l) ? 'uncomplete' : 'complete') + '" data-id="' + id + '">' + (isDone(l) ? 'Mark as not completed' : 'Mark as completed') + '</button>' : '')
       + '<button class="opt" data-act="archive" data-id="' + id + '">' + (l.archived ? 'Unarchive' : 'Archive') + '</button>'
       + '<button class="opt red" data-act="delete" data-id="' + id + '">Delete</button></div>');
   }
@@ -2122,6 +2147,17 @@
         });
         break;
       case 'toggleMissed': showMissed = !showMissed; render(false); break;
+      case 'toggleCompleted': showCompleted = !showCompleted; render(false); break;
+      case 'complete': case 'uncomplete': {
+        if (!l) break;
+        var on = act === 'complete';
+        closeSheet();
+        SM.updateLink(id, JSON.stringify({ completed: on }));
+        l.completed_at = on ? Date.now() : null;
+        render(false);
+        toast(on ? 'Marked as completed. It leaves the Planner and its reminders stop.' : 'Back in progress');
+        break;
+      }
       case 'wNext1': {
         var nm = document.getElementById('wName').value.trim();
         if (!nm) { toast('Enter your name'); document.getElementById('wName').focus(); break; }
