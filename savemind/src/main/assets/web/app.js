@@ -62,6 +62,7 @@
   var paneId = null;
   var showMissed = false;
   var showCompleted = false;
+  var doneOpen = {}; // collection id -> completed section expanded
   var callbacks = {};
   var callbackSeq = 1;
 
@@ -1076,7 +1077,8 @@
 
   function linkRow(l, opts) {
     opts = opts || {};
-    var chip = l.status === 'analyzed' || l.status === 'partial'
+    var chip = isDone(l) ? '<span class="chip donechip">✓ Complete</span>'
+      : l.status === 'analyzed' || l.status === 'partial'
       ? '<span class="chip ' + levelClass(l) + '">' + esc(shortAction(l)) + '</span>'
       : levelChip(l);
     return '<button class="card rowcard tap" data-act="open" data-id="' + l.id + '">' + (hasDeadline(l) ? dateTile(l, false) : thumb(l))
@@ -1620,8 +1622,17 @@
     var h = '<div class="body"><div class="topbar"><button class="btn sec icon" data-act="back" aria-label="Back">' + I.back + '</button>'
       + (real ? '<button class="btn sec icon" data-act="collectionMenu" data-id="' + real.id + '" aria-label="Collection options">' + I.more + '</button>' : '') + '</div>';
     h += '<div class="col"><h1 class="h1" dir="auto">' + esc(title) + '</h1><span class="src">' + items.length + ' link' + (items.length === 1 ? '' : 's') + '</span></div>';
+    var active = items.filter(function (l) { return !isDone(l); });
+    var finished = items.filter(isDone).sort(function (a, b) { return b.completed_at - a.completed_at; });
     if (!items.length) h += '<div class="empty"><p class="s">Nothing here yet.</p></div>';
-    else h += items.map(function (l) { return linkRow(l); }).join('');
+    else if (!active.length) h += '<p class="s">Everything here is complete.</p>';
+    h += active.map(function (l) { return linkRow(l); }).join('');
+    if (finished.length) {
+      var openDone = !!doneOpen[arg];
+      h += '<button class="donehead" data-act="doneToggle" data-v="' + esc(String(arg)) + '" aria-expanded="' + openDone + '">'
+        + '<span class="chev' + (openDone ? ' open' : '') + '">' + I.chevron + '</span><span class="grow">Completed</span><span class="sbadge done">' + finished.length + '</span></button>';
+      if (openDone) h += finished.map(function (l) { return linkRow(l); }).join('');
+    }
     return h + '</div>';
   }
 
@@ -2148,6 +2159,7 @@
         break;
       case 'toggleMissed': showMissed = !showMissed; render(false); break;
       case 'toggleCompleted': showCompleted = !showCompleted; render(false); break;
+      case 'doneToggle': { var dk = el.getAttribute('data-v'); doneOpen[dk] = !doneOpen[dk]; render(false); break; }
       case 'complete': case 'uncomplete': {
         if (!l) break;
         var on = act === 'complete';
