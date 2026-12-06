@@ -435,6 +435,10 @@ public class MainActivity extends Activity {
                     else v.putNull("collection_id");
                     v.put("reviewed", 1);
                 }
+                if (in.has("plan_rank")) {
+                    if (in.isNull("plan_rank")) v.putNull("plan_rank");
+                    else v.put("plan_rank", in.optDouble("plan_rank"));
+                }
                 if (in.has("completed")) {
                     if (in.optBoolean("completed")) v.put("completed_at", System.currentTimeMillis());
                     else v.putNull("completed_at");

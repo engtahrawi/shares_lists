@@ -35,7 +35,7 @@ final class Db extends SQLiteOpenHelper {
             "tags_locked", "action_locked", "page_title", "deadline_at", "deadline_has_time",
             "deadline_source", "deadline_locked", "remind_days", "reminded", "effort_days",
             "effort_locked", "steps", "steps_locked", "uid", "origin", "dirty", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank"
     };
 
     /** Link fields shared with other devices (plus "collection" and "suggested_collection" uids). */
@@ -46,7 +46,7 @@ final class Db extends SQLiteOpenHelper {
             "site_name", "image_url", "analyzed_at", "title_locked", "tags_locked", "action_locked",
             "deadline_at", "deadline_has_time", "deadline_source", "deadline_locked", "remind_days",
             "effort_days", "effort_locked", "steps", "steps_locked", "origin", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank"
     };
 
     /** Columns that never come from a backup file or another device as-is. */
@@ -63,7 +63,7 @@ final class Db extends SQLiteOpenHelper {
     private final Context app;
 
     private Db(Context context) {
-        super(context, "savemind.db", null, 8);
+        super(context, "savemind.db", null, 9);
         app = context;
     }
 
@@ -125,6 +125,7 @@ final class Db extends SQLiteOpenHelper {
         addCountryColumns(db);
         addProgressColumns(db);
         db.execSQL("ALTER TABLE links ADD COLUMN completed_at INTEGER");
+        db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
         db.execSQL("CREATE INDEX idx_links_norm ON links(normalized_url)");
         db.execSQL("CREATE INDEX idx_links_status ON links(status)");
         db.execSQL("CREATE TABLE analysis_runs ("
@@ -149,7 +150,8 @@ final class Db extends SQLiteOpenHelper {
         if (oldVersion < 5) addCountryColumns(db);
         if (oldVersion < 6) addProgressColumns(db);
         if (oldVersion < 8) db.execSQL("ALTER TABLE links ADD COLUMN completed_at INTEGER");
-        if (oldVersion < 8) {
+        if (oldVersion < 9) db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
+        if (oldVersion < 9) {
             // Fields added since (such as progress) may have been skipped by an older version of
             // the app when it downloaded them. Download everything once more and let the server's
             // copy of unchanged links replace the local one.

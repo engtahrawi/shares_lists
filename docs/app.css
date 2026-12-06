@@ -387,3 +387,10 @@ body.onboarding #view { width: 100%; }
 .donehead .chev.open { transform: none; }
 .sbadge.done { background: var(--green); }
 .chip.donechip { background: var(--green-soft); color: var(--green); }
+
+/* Planner: deadline tile and drag to reorder */
+.prow .dtile { align-self: flex-start; }
+.ogrip { width: 20px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--muted-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; margin-inline-start: -6px; align-self: flex-start; margin-top: 4px; }
+.prow.dragging { position: relative; z-index: 5; background: #fff; box-shadow: 0 8px 24px rgba(22,24,29,.18); border-radius: 12px; cursor: grabbing; }
+.prow.dragging .ogrip { cursor: grabbing; }
+.src svg { vertical-align: -3px; }

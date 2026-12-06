@@ -15,7 +15,7 @@ const SYNC_LINK_FIELDS = ['url', 'shared_text', 'source_app', 'saved_at', 'statu
   'page_title', 'summary', 'content_type', 'topic', 'tags', 'action_label', 'suggested_new_name', 'confidence',
   'reviewed', 'favorite', 'archived', 'notes', 'error', 'site_name', 'image_url', 'analyzed_at', 'title_locked',
   'tags_locked', 'action_locked', 'deadline_at', 'deadline_has_time', 'deadline_source', 'deadline_locked',
-  'remind_days', 'effort_days', 'effort_locked', 'steps', 'steps_locked', 'origin', 'countries', 'countries_locked', 'ref_links', 'progress', 'progress_at', 'completed_at'];
+  'remind_days', 'effort_days', 'effort_locked', 'steps', 'steps_locked', 'origin', 'countries', 'countries_locked', 'ref_links', 'progress', 'progress_at', 'completed_at', 'plan_rank'];
 
 const INT_FIELDS = new Set(['reviewed', 'favorite', 'archived', 'title_locked', 'tags_locked', 'action_locked',
   'deadline_has_time', 'deadline_locked', 'remind_days', 'effort_locked', 'steps_locked', 'countries_locked']);
@@ -49,7 +49,7 @@ function blankLink() {
     site_name: null, image_url: null, analyzed_at: null, title_locked: 0, tags_locked: 0, action_locked: 0,
     deadline_at: null, deadline_has_time: 0, deadline_source: null, deadline_locked: 0, remind_days: 0, reminded: 0,
     effort_days: null, effort_locked: 0, steps: [], steps_locked: 0, uid: null, origin: null, dirty: 1,
-    countries: [], countries_locked: 0, ref_links: [], progress: null, progress_at: null, completed_at: null
+    countries: [], countries_locked: 0, ref_links: [], progress: null, progress_at: null, completed_at: null, plan_rank: null
   };
 }
 
@@ -75,12 +75,12 @@ class Store {
       if (!Array.isArray(l.ref_links)) l.ref_links = [];
       if (l.countries_locked == null) l.countries_locked = 0;
     }
-    if ((this.data.prefs.syncSchema || 0) < 8) {
+    if ((this.data.prefs.syncSchema || 0) < 9) {
       // Fields added since (such as progress) may have been skipped by an older version when it
       // downloaded them: download everything once more and let unchanged links take the server copy.
       for (const l of this.data.links) if (!l.dirty && l.updated_at) l.updated_at -= 1;
       this.data.prefs.lastSeq = 0;
-      this.data.prefs.syncSchema = 8;
+      this.data.prefs.syncSchema = 9;
     }
     if (!this.data.prefs.deviceId) {
       this.data.prefs.deviceId = crypto.randomUUID();

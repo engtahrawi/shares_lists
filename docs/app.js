@@ -705,10 +705,38 @@
       .map(function (l) { return { l: l, p: planOf(l) }; });
   }
 
-  /** Open opportunities in the suggested working order. */
+  function hasRank(l) { return l.plan_rank !== null && l.plan_rank !== undefined; }
+
+  /**
+   * Open opportunities in working order: the suggested order (by start date), or the user's own
+   * order once they have dragged one. A link without a rank goes before the first ranked link
+   * that should start later than it.
+   */
   function plannerOrder() {
-    return plannerItems().filter(function (x) { return x.p.group !== 'missed' && x.p.group !== 'completed'; })
+    var list = plannerItems().filter(function (x) { return x.p.group !== 'missed' && x.p.group !== 'completed'; })
       .sort(function (a, b) { return a.p.startBy - b.p.startBy || a.l.deadline_at - b.l.deadline_at; });
+    var out = list.filter(function (x) { return hasRank(x.l); }).sort(function (a, b) { return a.l.plan_rank - b.l.plan_rank; });
+    if (!out.length) return list;
+    list.forEach(function (x) {
+      if (hasRank(x.l)) return;
+      for (var i = 0; i < out.length; i++) {
+        if (hasRank(out[i].l) && out[i].p.startBy > x.p.startBy) { out.splice(i, 0, x); return; }
+      }
+      out.push(x);
+    });
+    return out;
+  }
+  function manualOrder() { return plannerOrder().some(function (x) { return hasRank(x.l); }); }
+
+  /** Saves a new working order (link ids, first to last) as ranks. */
+  function saveOrder(ids) {
+    ids.forEach(function (id, i) {
+      var l = linkById(id);
+      if (!l || l.plan_rank === (i + 1) * 1000) return;
+      l.plan_rank = (i + 1) * 1000;
+      SM.updateLink(id, JSON.stringify({ plan_rank: l.plan_rank }));
+    });
+    render(false);
   }
 
   function startChip(p) {
@@ -736,9 +764,10 @@
     return null;
   }
 
-  function planRow(x, n) {
+  function planRow(x, n, drag) {
     var l = x.l, p = x.p;
-    var h = '<button class="prow" data-act="open" data-id="' + l.id + '"><span class="pnum' + (p.group === 'today' ? ' on' : '') + '">' + n + '</span>'
+    var h = '<button class="prow" data-act="open" data-id="' + l.id + '">'
+      + (drag ? '<span class="ogrip" title="Drag to reorder" aria-hidden="true">' + I.grip + '</span>' : '') + dateTile(l, false)
       + '<div class="col grow" style="gap:5px"><div class="row between" style="align-items:flex-start"><p class="t" dir="auto">' + esc(titleOf(l)) + '</p>' + startChip(p) + '</div>'
       + '<span class="src">Closes ' + esc(shortDate(l.deadline_at)) + ' · ' + effortText(p) + '</span>'
       + (l.progress ? '<span class="pnow clamp2">' + esc(l.progress) + '</span>' : '');
@@ -810,13 +839,18 @@
       h += '<div class="notice" role="note"><p class="t">Busy until ' + esc(shortDate(over.until)) + '</p><p class="s" dir="auto">' + esc(msg) + '</p></div>';
     }
 
-    var n = 0;
-    [['today', 'Start today', 'var(--red)'], ['week', 'This week', 'var(--amber)'], ['later', 'Later', 'var(--muted-2)']].forEach(function (g) {
-      var list = order.filter(function (x) { return x.p.group === g[0]; });
-      if (!list.length) return;
-      h += '<span class="glabel" style="color:' + g[2] + '">' + g[1] + '</span><div class="dlist">'
-        + list.map(function (x) { n++; return planRow(x, n); }).join('') + '</div>';
-    });
+    if (manualOrder()) {
+      h += '<div class="row between"><span class="glabel">Your order</span><button class="link" data-act="planReset">Use suggested order</button></div>'
+        + '<div class="dlist plist">' + order.map(function (x, i) { return planRow(x, i + 1, true); }).join('') + '</div>';
+    } else {
+      [['today', 'Start today', 'var(--red)'], ['week', 'This week', 'var(--amber)'], ['later', 'Later', 'var(--muted-2)']].forEach(function (g) {
+        var list = order.filter(function (x) { return x.p.group === g[0]; });
+        if (!list.length) return;
+        h += '<span class="glabel" style="color:' + g[2] + '">' + g[1] + '</span><div class="dlist plist">'
+          + list.map(function (x, i) { return planRow(x, i + 1, true); }).join('') + '</div>';
+      });
+      if (order.length > 1) h += '<p class="src" style="text-align:center">Drag ' + I.grip + ' to put them in your own order.</p>';
+    }
 
     var completed = S.links.filter(function (l) { return !l.archived && isDone(l); })
       .sort(function (a, b) { return b.completed_at - a.completed_at; });
@@ -1060,6 +1094,59 @@
       + '<span class="col grow" style="gap:3px"><span class="plabel">Where I am · ' + esc(l.progress_at ? ago(l.progress_at) : '') + '</span>'
       + '<span class="ptxt">' + esc(l.progress) + '</span></span><span class="src" style="font-weight:600">Edit</span></button>';
   }
+
+  // Drag an opportunity in the Planner by its handle (mouse or touch) to set your own order.
+  var oppDrag = null, suppressClick = false;
+  document.addEventListener('pointerdown', function (e) {
+    var grip = e.target.closest && e.target.closest('.ogrip');
+    if (!grip) return;
+    var list = grip.closest('.plist'), row = grip.closest('.prow');
+    if (!list || !row) return;
+    e.preventDefault();
+    var rows = Array.prototype.slice.call(list.querySelectorAll('.prow'));
+    oppDrag = { row: row, rows: rows, from: rows.indexOf(row), to: rows.indexOf(row), y0: e.clientY, moved: false,
+      mids: rows.map(function (r) { var b = r.getBoundingClientRect(); return b.top + b.height / 2; }), h: row.getBoundingClientRect().height };
+    row.classList.add('dragging');
+    try { grip.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!oppDrag) return;
+    var d = oppDrag, dy = e.clientY - d.y0;
+    if (Math.abs(dy) > 4) d.moved = true;
+    d.row.style.transform = 'translateY(' + dy + 'px)';
+    var y = d.mids[d.from] + dy, to = 0;
+    for (var i = 0; i < d.mids.length; i++) if (i !== d.from && d.mids[i] < y) to++;
+    d.to = to;
+    d.rows.forEach(function (r, i) {
+      if (i === d.from) return;
+      var shift = 0;
+      if (d.from < to && i > d.from && i <= to) shift = -d.h;
+      if (d.from > to && i < d.from && i >= to) shift = d.h;
+      r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+    });
+  });
+  function endOppDrag() {
+    if (!oppDrag) return;
+    var d = oppDrag;
+    oppDrag = null;
+    d.rows.forEach(function (r) { r.style.transform = ''; r.classList.remove('dragging'); });
+    suppressClick = true;
+    setTimeout(function () { suppressClick = false; }, 0);
+    if (d.to === d.from) return;
+    var listIds = d.rows.map(function (r) { return Number(r.getAttribute('data-id')); });
+    var moved = listIds.splice(d.from, 1)[0];
+    listIds.splice(d.to, 0, moved);
+    // The list is one contiguous part of the whole order (a group, or everything): replace that part.
+    var all = plannerOrder().map(function (x) { return x.l.id; });
+    var start = Math.min.apply(null, d.rows.map(function (r) { return all.indexOf(Number(r.getAttribute('data-id'))); }));
+    Array.prototype.splice.apply(all, [start, listIds.length].concat(listIds));
+    saveOrder(all);
+  }
+  document.addEventListener('pointerup', endOppDrag);
+  document.addEventListener('pointercancel', endOppDrag);
+  document.addEventListener('click', function (e) {
+    if (suppressClick && e.target.closest && e.target.closest('.ogrip, .prow')) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
 
   function levelChip(l) {
     if (l.status === 'processing') return '<span class="chip proc">Processing</span>';
@@ -2171,6 +2258,15 @@
         break;
       case 'toggleMissed': showMissed = !showMissed; render(false); break;
       case 'toggleCompleted': showCompleted = !showCompleted; render(false); break;
+      case 'planReset':
+        plannerOrder().forEach(function (x) {
+          if (!hasRank(x.l)) return;
+          x.l.plan_rank = null;
+          SM.updateLink(x.l.id, JSON.stringify({ plan_rank: null }));
+        });
+        render(false);
+        toast('Back to the suggested order');
+        break;
       case 'doneToggle': { var dk = el.getAttribute('data-v'); doneOpen[dk] = !doneOpen[dk]; render(false); break; }
       case 'complete': case 'uncomplete': {
         if (!l) break;
@@ -2376,7 +2472,7 @@
 
   window.SMNative = {
     changed: function () {
-      if (stepDrag) return;
+      if (stepDrag || oppDrag) return;
       load();
       if (web && !(S.account || {}).signedIn) { if (!typing()) render(false); return; }
       var route = current();

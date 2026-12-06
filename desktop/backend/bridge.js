@@ -91,6 +91,7 @@ function createBridge(ctx) {
         v.collection_id = cid > 0 && store.collectionExists(cid) ? cid : null;
         v.reviewed = 1;
       }
+      if ('plan_rank' in input) v.plan_rank = input.plan_rank == null || !isFinite(Number(input.plan_rank)) ? null : Number(input.plan_rank);
       if ('completed' in input) v.completed_at = input.completed ? Date.now() : null;
       if (Object.keys(v).length) store.updateLink(id, v);
       if ('completed' in input) reminders.schedule(store.getLink(id));
