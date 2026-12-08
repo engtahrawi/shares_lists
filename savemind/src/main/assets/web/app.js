@@ -13,6 +13,27 @@
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', desc: 'Faster, about half the cost of Opus.', price: [2, 10] },
     { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost.', price: [0.1, 0.5] }
   ];
+  /** AI services that can analyze links. Keys and models are kept per service on each device. */
+  var PROVIDERS = [
+    { id: 'claude', name: 'Claude', by: 'Anthropic', site: 'console.anthropic.com', keyUrl: 'https://console.anthropic.com/settings/keys', ph: 'sk-ant-…',
+      how: '1. Open console.anthropic.com and sign up.<br>2. Add a small amount of credit under Billing.<br>3. Create a key under API Keys and paste it here.',
+      cost: 'Usage is billed to your Anthropic account, usually a few cents per link. A Claude Pro subscription does not include API use.' },
+    { id: 'gemini', name: 'Gemini', by: 'Google', site: 'aistudio.google.com', keyUrl: 'https://aistudio.google.com/apikey', ph: 'AIza…',
+      how: '1. Open aistudio.google.com and sign in with your Google account.<br>2. Choose Get API key, then Create API key.<br>3. Paste it here.',
+      cost: 'Google offers a free tier with usage limits; above it, usage is billed to your Google Cloud account.' },
+    { id: 'deepseek', name: 'DeepSeek', by: 'DeepSeek', site: 'platform.deepseek.com', keyUrl: 'https://platform.deepseek.com/api_keys', ph: 'sk-…',
+      how: '1. Open platform.deepseek.com and sign up.<br>2. Top up a small balance.<br>3. Create an API key and paste it here.',
+      cost: 'Usage is paid from your DeepSeek balance, usually a fraction of a cent per link.' },
+    { id: 'grok', name: 'Grok', by: 'xAI', site: 'console.x.ai', keyUrl: 'https://console.x.ai', ph: 'xai-…',
+      how: '1. Open console.x.ai and sign in.<br>2. Add credit to your team.<br>3. Create an API key and paste it here.',
+      cost: 'Usage is billed to your xAI account.' }
+  ];
+  function providerInfo(id) { return PROVIDERS.filter(function (p) { return p.id === id; })[0] || PROVIDERS[0]; }
+  /** The AI service in use now, and the one that analyzed a given link. */
+  function AI() { return (S.settings && S.settings.providerName) || 'Claude'; }
+  function aiOf(l) { return (l && l.ai_by) || 'Claude'; }
+  var modelChoices = {}; // provider -> models the saved key can use, after Test
+
   var COLORS = [
     ['#E6EBFF', '#2446E0'], ['#FFF1DB', '#8A5300'], ['#E3F4EA', '#1D6B3F'], ['#F1E6E6', '#8A2E2E'],
     ['#EEF0F4', '#3A3F4B'], ['#F3E8FF', '#6B3FA0'], ['#E0F2F7', '#0B6E82']
@@ -219,7 +240,7 @@
         + '<span class="s">' + (l.status === 'analyzed' || l.status === 'partial' ? 'No deadline found in this link.' : 'Not known yet.') + '</span></div>'
         + '<button class="btn sec" style="min-height:38px" data-act="deadline" data-id="' + l.id + '">Add deadline</button></section>';
     }
-    var src = l.deadline_source === 'user' ? 'Set by you' : 'Found by Claude';
+    var src = l.deadline_source === 'user' ? 'Set by you' : 'Found by ' + aiOf(l);
     if (l.remind_days && !info.passed) src += ' · Reminder ' + (l.remind_days === 7 ? '1 week' : l.remind_days + ' days') + ' before';
     return '<section class="dblock ' + info.tone + '" aria-label="Deadline">' + dateTile(l, true)
       + '<div class="col grow" style="gap:4px"><span class="dlabel">Deadline · ' + esc(info.label) + '</span>'
@@ -377,7 +398,7 @@
     var list = Object.keys(countries).map(function (c) { return { c: c, n: countries[c] }; })
       .sort(function (a, b) { return b.n - a.n; }).slice(0, 8);
     var h = '<section class="card dcard" aria-label="Open opportunities by country"><div class="row between"><h2 class="h2">Open opportunities by country</h2>' + (list.length ? tableToggle('country') : '') + '</div>';
-    if (!list.length) return h + '<p class="s">Countries appear when Claude labels your opportunities.</p></section>';
+    if (!list.length) return h + '<p class="s">Countries appear when ' + AI() + ' labels your opportunities.</p></section>';
     if (dashTable.country) {
       return h + '<table class="dtable"><thead><tr><th>Country</th><th>Open</th></tr></thead><tbody>' + list.map(function (x) {
         return '<tr><td>' + esc(countryName(x.c)) + '</td><td>' + x.n + '</td></tr>';
@@ -433,24 +454,28 @@
     var h = '<div class="body welcome">' + welcomeDots();
     if (welcomeStep === 1) {
       h += '<div class="col" style="align-items:center;gap:10px;text-align:center;padding-top:8px"><span class="slogo" style="width:64px;height:64px;border-radius:18px">' + I.bookmark + '</span>'
-        + '<h1 class="h1">Welcome to SaveMind</h1><p class="s">Save links from any app. Claude writes a short brief, finds deadlines, files each link and plans which opportunity to work on first.</p></div>'
+        + '<h1 class="h1">Welcome to SaveMind</h1><p class="s">Save links from any app. ' + AI() + ' writes a short brief, finds deadlines, files each link and plans which opportunity to work on first.</p></div>'
         + '<div class="card" style="gap:10px">'
         + '<div class="row" style="gap:10px;align-items:flex-start"><span class="wnum">1</span><span class="s">Share a link from WhatsApp, LinkedIn, YouTube or your browser and choose SaveMind' + (desk ? ', or press + Add link.' : '.') + '</span></div>'
-        + '<div class="row" style="gap:10px;align-items:flex-start"><span class="wnum">2</span><span class="s">Claude reads it and suggests a collection, a deadline, a country and the next step.</span></div>'
+        + '<div class="row" style="gap:10px;align-items:flex-start"><span class="wnum">2</span><span class="s">' + AI() + ' reads it and suggests a collection, a deadline, a country and the next step.</span></div>'
         + '<div class="row" style="gap:10px;align-items:flex-start"><span class="wnum">3</span><span class="s">The Planner shows what to start today so deadlines never pile up.</span></div></div>'
         + '<label class="lbl" for="wName">What should SaveMind call you?</label>'
         + '<input id="wName" class="inp" dir="auto" maxlength="40" autocomplete="given-name" placeholder="Your first name" value="' + esc(st.name || '') + '">'
         + '<div style="flex:1"></div><button class="btn pri big" data-act="wNext1">Continue</button>';
     } else if (welcomeStep === 2) {
-      h += '<div class="col" style="gap:6px"><h1 class="h1" style="font-size:26px">Connect Claude</h1>'
-        + '<p class="s">SaveMind uses Claude, by Anthropic, to read links. It needs your own API key; usage is billed to your Anthropic account, usually a few cents per link (less with Claude Haiku, chosen in Settings).</p></div>'
-        + '<div class="card" style="gap:8px"><p class="t" style="font-size:14px">How to get a key</p>'
-        + '<p class="s">1. Open console.anthropic.com and sign up.<br>2. Add a small amount of credit under Billing.<br>3. Create a key under API Keys and paste it here.</p>'
-        + '<button class="link" style="text-align:start" data-act="getKey">Open console.anthropic.com ↗</button></div>';
+      var wp = providerInfo(st.provider || 'claude');
+      h += '<div class="col" style="gap:6px"><h1 class="h1" style="font-size:26px">Connect your AI</h1>'
+        + '<p class="s">SaveMind uses an AI service to read links. Choose one; it needs your own API key. You can switch later in Settings.</p></div>'
+        + '<div class="seg wrap">' + PROVIDERS.map(function (p) {
+          return '<button class="' + (wp.id === p.id ? 'on' : '') + '" data-act="provider" data-v="' + p.id + '">' + esc(p.name) + '</button>';
+        }).join('') + '</div>'
+        + '<div class="card" style="gap:8px"><p class="t" style="font-size:14px">How to get a ' + esc(wp.name) + ' key</p>'
+        + '<p class="s">' + wp.how + '</p><p class="src">' + esc(wp.cost) + '</p>'
+        + '<button class="link" style="text-align:start" data-act="getKey">Open ' + esc(wp.site) + ' ↗</button></div>';
       if (st.hasKey) {
         h += '<p class="ok">Key saved: ' + esc(st.keyHint) + '</p>';
       } else {
-        h += '<label class="lbl" for="setKey">API key</label><input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">'
+        h += '<label class="lbl" for="setKey">' + esc(wp.name) + ' API key</label><input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + esc(wp.ph) + '">'
           + '<span id="keyResult" class="src">The key is encrypted on this ' + deviceWord() + ' and never synced.</span>';
       }
       h += '<div style="flex:1"></div>'
@@ -466,7 +491,7 @@
           + '<label class="lbl" for="accPass">Password</label><input id="accPass" class="inp" type="password" autocomplete="new-password" placeholder="At least 6 characters">'
           + '<div class="row"><button class="btn sec flex1" data-act="signIn">Sign in</button><button class="btn pri flex1" data-act="signUp">Create account</button></div>'
           + '<span id="authResult" class="src"></span></div>'
-          + '<p class="src">Synced links are stored on the SaveMind sync server (Supabase), run by the person who shared this app with you. Access rules let each account read only its own links. Your Claude key is never uploaded.</p>';
+          + '<p class="src">Synced links are stored on the SaveMind sync server (Supabase), run by the person who shared this app with you. Access rules let each account read only its own links. Your ' + AI() + ' key is never uploaded.</p>';
       }
       h += '<div style="flex:1"></div><button class="btn pri big" data-act="wDone">' + (acc.signedIn ? 'Start using SaveMind' : 'Use on this ' + deviceWord() + ' only') + '</button>';
     }
@@ -532,7 +557,7 @@
     var groups = countryGroups();
     if (!groups.length) {
       return '<div class="empty"><div class="big">' + I.globe + '</div><p class="t">No countries yet</p>'
-        + '<p class="s">Claude labels opportunities, events and courses with the country where they take place. Save one to see it here.</p></div>';
+        + '<p class="s">' + AI() + ' labels opportunities, events and courses with the country where they take place. Save one to see it here.</p></div>';
     }
     return groups.map(function (g) {
       var open = g.links.filter(isOpen).length;
@@ -560,7 +585,7 @@
       + '<span class="s">' + links.length + ' opportunit' + (links.length === 1 ? 'y' : 'ies') + (code === 'NONE' ? '' : ' · ' + open.length + ' open') + '</span></div></div>';
     if (code === 'NONE') {
       var mine = links.filter(function (l) { return ['analyzed', 'partial', 'failed'].indexOf(l.status) >= 0 && !l.countries_locked; }).length;
-      h += '<div class="card" style="gap:8px"><p class="s">These were saved before countries were added. Claude can read them again and add their countries; each costs one analysis. You can also set a country by hand on each one.</p>'
+      h += '<div class="card" style="gap:8px"><p class="s">These were saved before countries were added. ' + AI() + ' can read them again and add their countries; each costs one analysis. You can also set a country by hand on each one.</p>'
         + (mine && canAnalyze() ? '<button class="btn sec" data-act="countryReanalyze">Analyze ' + (mine === 1 ? 'it' : 'all ' + mine) + '</button>' : '') + '</div>';
     } else {
       h += '<div class="row" style="gap:6px"><button class="chip' + (countryFilter === 'open' ? ' ink' : '') + '" data-act="countryFilter" data-v="open">Open (' + open.length + ')</button>'
@@ -597,8 +622,8 @@
     var used = {};
     S.links.forEach(function (x) { if (x.id !== id) countriesOf(x).forEach(function (c) { used[c] = true; }); });
     var hint = !selected.length ? 'Choose every country where this opportunity takes place.'
-      : l.countries_locked ? 'You set these countries. Claude will not change them.'
-      : 'Claude found ' + selected.map(countryName).join(', ') + '. Choose every country where the opportunity takes place.';
+      : l.countries_locked ? 'You set these countries. ' + aiOf(l) + ' will not change them.'
+      : aiOf(l) + ' found ' + selected.map(countryName).join(', ') + '. Choose every country where the opportunity takes place.';
     var html = '<p class="h2">Countries</p><p class="s">' + esc(hint) + '</p>'
       + '<label class="lbl" for="cSearch" style="position:absolute;left:-9999px">Search countries</label>'
       + '<input id="cSearch" class="inp" placeholder="Search countries" autocomplete="off">'
@@ -609,7 +634,7 @@
       var search = sheet.querySelector('#cSearch');
       function row(code) {
         var on = selected.indexOf(code) >= 0;
-        var tag = on && !l.countries_locked && countriesOf(l).indexOf(code) >= 0 ? 'Found by Claude' : used[code] ? 'Used before' : '';
+        var tag = on && !l.countries_locked && countriesOf(l).indexOf(code) >= 0 ? 'Found by ' + aiOf(l) : used[code] ? 'Used before' : '';
         return '<button class="crow' + (on ? ' on' : '') + '" data-code="' + code + '" role="checkbox" aria-checked="' + on + '">'
           + '<span class="pcheck' + (on ? ' on' : '') + '">' + (on ? '✓' : '') + '</span>' + countryTile(code, false)
           + '<span class="grow">' + esc(countryName(code)) + '</span><span class="src">' + tag + '</span></button>';
@@ -652,7 +677,7 @@
     var open = !!refsOpen[l.id];
     var read = refs.filter(function (r) { return r.status === 'read'; }).length;
     var summary = !refs.length ? 'Add the official page, guidelines or an FAQ'
-      : refs.length + ' link' + (refs.length === 1 ? '' : 's') + (read ? ' · ' + read + ' read by Claude' : refs.some(function (r) { return r.status === 'pending'; }) ? ' · reading…' : '');
+      : refs.length + ' link' + (refs.length === 1 ? '' : 's') + (read ? ' · ' + read + ' read by ' + aiOf(l) : refs.some(function (r) { return r.status === 'pending'; }) ? ' · reading…' : '');
     var h = '<section class="plan" aria-label="Reference links"><button class="phead" data-act="refsToggle" data-id="' + l.id + '" aria-expanded="' + open + '">'
       + '<div class="col grow" style="gap:4px"><span class="t">Reference links</span><span class="s">' + esc(summary) + '</span></div>'
       + '<span class="chev' + (open ? ' open' : '') + '">' + I.chevron + '</span></button>';
@@ -662,7 +687,7 @@
         var st = r.status === 'read' ? ['read', 'var(--green)', I.doc, ['var(--blue-soft)', 'var(--blue)']]
           : r.status === 'login' ? ['Needs a login, could not be read', 'var(--amber)', I.lock, ['var(--amber-soft)', 'var(--amber)']]
           : r.status === 'failed' ? ['Could not be read', 'var(--red)', I.doc, ['var(--red-soft)', 'var(--red)']]
-          : ['Claude is reading it…', 'var(--blue)', I.doc, ['var(--blue-soft)', 'var(--blue)']];
+          : [AI() + ' is reading it…', 'var(--blue)', I.doc, ['var(--blue-soft)', 'var(--blue)']];
         h += '<div class="pstep" style="min-height:54px"><span class="ctile" style="background:' + st[3][0] + ';color:' + st[3][1] + '">' + st[2] + '</span>'
           + '<button class="col grow" style="all:unset;display:flex;flex-direction:column;gap:2px;cursor:pointer;flex:1;min-width:0" data-act="refOpen" data-id="' + l.id + '" data-i="' + i + '">'
           + '<span class="t clamp2" style="font-size:14px;font-weight:600" dir="auto">' + esc(r.title || domainOf(r.url)) + '</span>'
@@ -670,7 +695,7 @@
           + '<button class="pdel" data-act="refRemove" data-id="' + l.id + '" data-i="' + i + '" aria-label="Remove reference link">×</button></div>';
       });
       if (refs.length < 5 && canAnalyze()) h += '<button class="link" style="text-align:start;padding-top:10px" data-act="refAdd" data-id="' + l.id + '">+ Add reference link</button>';
-      h += '<p class="src" style="margin:8px 0 0">Claude reads these with the saved link and updates the brief, deadline, country and plan.</p></div>';
+      h += '<p class="src" style="margin:8px 0 0">' + AI() + ' reads these with the saved link and updates the brief, deadline, country and plan.</p></div>';
     }
     return h + '</section>';
   }
@@ -804,7 +829,7 @@
 
     if (!items.length) {
       return h + '<div class="empty"><div class="big">' + I.planner + '</div><p class="t">No deadlines yet</p>'
-        + '<p class="s">When Claude finds a closing date in a saved opportunity, it appears here in the order you should work on it. You can also set a deadline on any link.</p></div></div>';
+        + '<p class="s">When ' + AI() + ' finds a closing date in a saved opportunity, it appears here in the order you should work on it. You can also set a deadline on any link.</p></div></div>';
     }
 
     var today = order.filter(function (x) { return x.p.group === 'today'; });
@@ -825,7 +850,7 @@
     var unknown = order.filter(function (x) { return !x.p.known; }).length;
     if (unknown && canAnalyze()) {
       h += '<div class="card" style="gap:8px"><p class="t">' + unknown + ' opportunit' + (unknown === 1 ? 'y has' : 'ies have') + ' no work estimate yet</p>'
-        + '<p class="s">They were saved before the Planner existed, so they are ordered as if they need 1 day. Claude can estimate the work and list the steps.</p>'
+        + '<p class="s">They were saved before the Planner existed, so they are ordered as if they need 1 day. ' + AI() + ' can estimate the work and list the steps.</p>'
         + '<button class="btn sec" data-act="planReanalyze">Analyze ' + (unknown === 1 ? 'it' : 'them') + '</button></div>';
     }
 
@@ -1151,7 +1176,7 @@
   function levelChip(l) {
     if (l.status === 'processing') return '<span class="chip proc">Processing</span>';
     if (l.status === 'queued') {
-      if (l.error === 'needs_key') return '<span class="chip proc">Waiting for Claude</span>';
+      if (l.error === 'needs_key') return '<span class="chip proc">Waiting for ' + AI() + '</span>';
       return '<span class="chip proc">' + (l.attempts ? 'Retrying soon' : 'Queued') + '</span>';
     }
     if (l.status === 'failed') return '<span class="chip unav">Failed</span>';
@@ -1359,7 +1384,7 @@
       bar.remove();
       if (b.getAttribute('data-offer') === 'yes') {
         var res = JSON.parse(SM.addLink(url, '', false));
-        if (res.ok) { load(); toast('Saved. Claude is analyzing it.'); go('#/link/' + res.id); }
+        if (res.ok) { load(); toast('Saved. ' + AI() + ' is analyzing it.'); go('#/link/' + res.id); }
       }
     });
   }
@@ -1429,8 +1454,8 @@
   }
 
   function keyNotice() {
-    return '<div class="notice"><p class="t">Connect Claude to analyze links</p>'
-      + '<p class="s">Links are saved either way. Add your Claude API key so SaveMind can write briefs, tags and collection suggestions.</p>'
+    return '<div class="notice"><p class="t">Connect ' + AI() + ' to analyze links</p>'
+      + '<p class="s">Links are saved either way. Add your ' + AI() + ' API key so SaveMind can write briefs, tags and collection suggestions.</p>'
       + '<button class="btn sec" style="background:#fff" data-act="settings">Open Settings</button></div>';
   }
 
@@ -1442,7 +1467,7 @@
     if (canAnalyze() && !S.settings.hasKey && items.length) h += keyNotice();
     if (!items.length) {
       return h + '<div class="empty"><div class="big">' + I.check + '</div><p class="t">All caught up</p>'
-        + '<p class="s">New links land here for a quick review of Claude\'s brief, collection and action.</p></div></div>';
+        + '<p class="s">New links land here for a quick review of ' + AI() + '\'s brief, collection and action.</p></div></div>';
     }
     return h + items.map(inboxCard).join('') + '</div>';
   }
@@ -1454,7 +1479,7 @@
     if (l.status === 'queued' || l.status === 'processing') {
       h += '<button class="t" style="background:none;border:0;padding:0;text-align:start" data-act="open" data-id="' + l.id + '" dir="auto">' + esc(l.title || shortUrl(l.url)) + '</button>';
       if (l.error === 'needs_key') {
-        h += '<p class="s">Saved. Analysis starts once a Claude API key is added in Settings.</p>';
+        h += '<p class="s">Saved. Analysis starts once a ' + AI() + ' API key is added in Settings.</p>';
       } else if (l.status === 'queued' && l.error) {
         h += '<p class="s">' + esc(l.error) + '</p>';
       } else {
@@ -1516,7 +1541,7 @@
     h += '<div id="addErr" class="field-err"' + (a.error ? '' : ' hidden') + '>' + esc(a.error) + '</div>';
     h += '<div class="row"><button class="btn sec" data-act="paste">Paste from clipboard</button></div>';
     h += '<label class="lbl" for="addCtx">Context (optional)</label>';
-    h += '<textarea id="addCtx" class="inp" dir="auto" placeholder="Why is this worth saving? Claude uses this as context.">' + esc(a.context) + '</textarea>';
+    h += '<textarea id="addCtx" class="inp" dir="auto" placeholder="Why is this worth saving? ' + AI() + ' uses this as context.">' + esc(a.context) + '</textarea>';
     h += '<div id="dupBox"></div>';
     h += '<div style="flex:1"></div>';
     h += '<button id="addSave" class="btn pri big" data-act="save"' + (a.url.trim() ? '' : ' disabled') + '>Save &amp; Analyze</button>';
@@ -1564,7 +1589,7 @@
     if (res.ok) {
       addState = { url: '', context: '', copy: false, dup: null, error: '' };
       load();
-      toast('Saved. Claude is analyzing it.');
+      toast('Saved. ' + AI() + ' is analyzing it.');
       go('#/link/' + res.id, true);
     } else if (res.duplicate) {
       checkDup();
@@ -1617,9 +1642,9 @@
     }
 
     if (l.status === 'queued' || l.status === 'processing') {
-      h += '<div class="card"><span class="lbl">Brief by Claude</span>';
+      h += '<div class="card"><span class="lbl">Brief by ' + aiOf(l) + '</span>';
       if (l.error === 'needs_key') {
-        h += '<p class="s">Waiting for a Claude API key. Add one in Settings and analysis starts automatically.</p>'
+        h += '<p class="s">Waiting for a ' + AI() + ' API key. Add one in Settings and analysis starts automatically.</p>'
           + '<button class="btn sec" data-act="settings">Open Settings</button>';
       } else if (l.status === 'queued' && l.error) {
         h += '<p class="s">' + esc(l.error) + '</p>';
@@ -1634,7 +1659,7 @@
       if (l.summary) h += '<div class="card"><span class="lbl">Previous brief</span><p class="s" dir="auto">' + esc(l.summary) + '</p></div>';
     } else {
       if (!l.reviewed) h += reviewBox(l);
-      h += '<div class="card"><div class="row between"><span class="lbl">Brief by Claude</span>'
+      h += '<div class="card"><div class="row between"><span class="lbl">Brief by ' + aiOf(l) + '</span>'
         + (l.topic ? '<span class="src" dir="auto">' + esc(l.topic) + '</span>' : '') + '</div>'
         + '<p class="s" style="font-size:14px;color:var(--ink-2)" dir="auto">' + esc(l.summary || 'No summary.') + '</p>'
         + (refsRead(l) ? '<p class="src">Based on the saved link and ' + refsRead(l) + ' reference link' + (refsRead(l) === 1 ? '' : 's') + '.</p>'
@@ -1819,19 +1844,37 @@
     h += accountSection();
     if (web) return h + webSettingsTail();
 
-    h += '<h3 class="h2">Claude</h3><div class="group"><div class="item">';
-    h += '<div class="row between"><span class="lbl">API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
+    var pv = providerInfo(st.provider || 'claude');
+    h += '<h3 class="h2">AI service</h3><div class="group"><div class="item"><span class="lbl">Analyze links with</span><div class="seg wrap">'
+      + PROVIDERS.map(function (p) {
+        var keyed = st.keys && st.keys[p.id];
+        return '<button class="' + (pv.id === p.id ? 'on' : '') + '" data-act="provider" data-v="' + p.id + '">' + esc(p.name) + (keyed && pv.id !== p.id ? ' ✓' : '') + '</button>';
+      }).join('') + '</div><span class="src">' + esc(pv.name) + ' by ' + esc(pv.by) + '. ' + esc(pv.cost) + ' Keys are kept separately for each service, so you can switch back at any time.</span></div>';
+    h += '<div class="item">';
+    h += '<div class="row between"><span class="lbl">' + esc(pv.name) + ' API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
     if (st.hasKey) h += '<span class="src">Saved key ' + esc(st.keyHint) + ', encrypted on this ' + deviceWord() + '. It is never synced.</span>';
-    h += '<input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (st.hasKey ? 'Paste a new key to replace it' : 'sk-ant-…') + '">';
+    h += '<input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (st.hasKey ? 'Paste a new key to replace it' : esc(pv.ph)) + '">';
     h += '<div class="row"><button class="btn pri flex1" data-act="saveKey">Save key</button>'
       + (st.hasKey ? '<button class="btn sec flex1" data-act="testKey">Test</button><button class="btn danger" data-act="removeKey">Remove</button>' : '') + '</div>';
     h += '<span id="keyResult" class="src"></span>';
-    h += '<button class="link" style="text-align:start" data-act="getKey">Get a key at console.anthropic.com ↗</button></div>';
+    h += '<button class="link" style="text-align:start" data-act="getKey">Get a key at ' + esc(pv.site) + ' ↗</button></div>';
 
-    h += '<div class="item"><span class="lbl">Model</span>' + MODELS.map(function (m) {
-      return '<button class="radio' + (st.model === m.id ? ' on' : '') + '" data-model="' + m.id + '"><span class="ring"></span><span class="col"><span class="t">' + esc(m.name)
-        + '</span><span class="s">' + esc(m.desc) + ' $' + m.price[0] + ' / $' + m.price[1] + ' per million input/output tokens.</span></span></button>';
-    }).join('') + '</div>';
+    if (pv.id === 'claude') {
+      h += '<div class="item"><span class="lbl">Model</span>' + MODELS.map(function (m) {
+        return '<button class="radio' + (st.model === m.id ? ' on' : '') + '" data-model="' + m.id + '"><span class="ring"></span><span class="col"><span class="t">' + esc(m.name)
+          + '</span><span class="s">' + esc(m.desc) + ' $' + m.price[0] + ' / $' + m.price[1] + ' per million input/output tokens.</span></span></button>';
+      }).join('') + '</div>';
+    } else {
+      var choices = modelChoices[pv.id] || [];
+      h += '<div class="item"><label class="lbl" for="setModel">Model</label>';
+      if (choices.length) {
+        h += '<select id="setModel" class="inp">' + (choices.indexOf(st.model) < 0 ? '<option value="' + esc(st.model) + '" selected>' + esc(st.model) + ' (not in this key\'s list)</option>' : '')
+          + choices.map(function (m) { return '<option value="' + esc(m) + '"' + (m === st.model ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') + '</select>';
+      } else {
+        h += '<input id="setModel" class="inp" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(st.model) + '">';
+      }
+      h += '<span class="src">' + (choices.length ? 'The models this key can use.' : 'Press Test to list the models your key can use, or type a model name.') + '</span></div>';
+    }
 
     h += '<div class="item"><span class="lbl">Brief language</span><div class="seg">'
       + [['auto', 'Match source'], ['en', 'English'], ['ar', 'العربية']].map(function (o) {
@@ -1839,7 +1882,7 @@
       }).join('') + '</div></div>';
 
     h += '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Auto-file strong matches</span>'
-      + '<span class="s">File links into an existing collection without review when Claude is confident. New collections always need your approval.</span></div>'
+      + '<span class="s">File links into an existing collection without review when ' + esc(AI()) + ' is confident. New collections always need your approval.</span></div>'
       + '<button class="switch' + (st.autoFile ? ' on' : '') + '" data-act="toggleAuto" aria-label="Auto-file strong matches"></button></div></div>';
     h += '</div>';
 
@@ -1849,7 +1892,7 @@
       + 'Your links, notes and collections are stored on this ' + deviceWord()
       + ((S.account || {}).signedIn ? ' and in your SaveMind sync account (Supabase), where only you can read them. ' : '. ')
       + 'To analyze a link, SaveMind fetches the public page directly from your ' + deviceWord() + ', '
-      + 'then sends the extracted text, page details, any text you shared or wrote, and your collection names to Anthropic\'s Claude API using your key. '
+      + 'then sends the extracted text, page details, any text you shared or wrote, and your collection names to the ' + esc(pv.name) + ' API (' + esc(pv.by) + ') using your key. '
       + 'Nothing is sent anywhere else. Pages behind a login cannot be read, and summaries say when information was limited.</p></div>'
       + '<div class="item"><div class="row"><button class="btn sec flex1" data-act="export">Export backup</button><button class="btn sec flex1" data-act="import">Import backup</button></div></div>'
       + '<div class="item"><button class="btn danger" data-act="deleteAll">Delete all data</button></div></div>';
@@ -1861,7 +1904,7 @@
   function webSettingsTail() {
     return '<h3 class="h2">About the web dashboard</h3><div class="group"><div class="item"><p class="s">'
       + 'This dashboard shows and edits the links synced to your account. Saving and analyzing new links happens in the SaveMind app on Android or Mac; '
-      + 'they appear here within seconds. Your Claude API key is never needed here.</p></div>'
+      + 'they appear here within seconds. Your ' + AI() + ' API key is never needed here.</p></div>'
       + '<div class="item"><button class="btn sec" data-act="export">Export backup</button></div></div>'
       + '<p class="src" style="text-align:center">SaveMind web ' + esc(S.version || '') + '</p></div>';
   }
@@ -1886,7 +1929,7 @@
       + '<label class="lbl" for="accPass">Password</label><input id="accPass" class="inp" type="password" autocomplete="current-password">'
       + '<div class="row"><button class="btn sec flex1" data-act="signUp">Create account</button><button class="btn pri flex1" data-act="signIn">Sign in</button></div>'
       + '<span id="authResult" class="src"></span>'
-      + '<p class="src">The links on this ' + deviceWord() + ' are uploaded to your account the first time you sign in. Your Claude API key stays on this ' + deviceWord() + '.</p>';
+      + '<p class="src">The links on this ' + deviceWord() + ' are uploaded to your account the first time you sign in. Your ' + AI() + ' API key stays on this ' + deviceWord() + '.</p>';
     return h + '</div></div>';
   }
 
@@ -1918,6 +1961,13 @@
   function bindSettings() {
     var name = document.getElementById('setName');
     name.addEventListener('change', function () { saveSettings({ name: name.value.trim() || 'there' }); });
+    var model = document.getElementById('setModel');
+    if (model) model.addEventListener('change', function () {
+      var v = model.value.trim();
+      if (!v) { model.value = S.settings.model; return; }
+      saveSettings({ model: v });
+      toast('Model set to ' + v);
+    });
     renderStats();
   }
 
@@ -1925,6 +1975,7 @@
     var st = S.settings;
     var next = { name: st.name, model: st.model, lang: st.lang, autoFile: st.autoFile, onboarded: !!st.onboarded };
     Object.keys(patch).forEach(function (k) { next[k] = patch[k]; });
+    if ('provider' in patch && !('model' in patch)) delete next.model; // each service keeps its own model
     SM.saveSettings(JSON.stringify(next));
     Object.keys(patch).forEach(function (k) { S.settings[k] = patch[k]; });
   }
@@ -2075,8 +2126,8 @@
     var timeVal = d && l.deadline_has_time ? pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : '';
     var remind = l.deadline_source === 'user' ? (l.remind_days || 0) : 3;
     var hint = !has ? 'Add the closing date so SaveMind shows it on Home and can remind you.'
-      : l.deadline_source === 'user' ? 'You set this deadline. Claude will not change it.'
-      : 'Claude found ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() + ' in the saved link. Correct it if the official page says otherwise.';
+      : l.deadline_source === 'user' ? 'You set this deadline. ' + aiOf(l) + ' will not change it.'
+      : aiOf(l) + ' found ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() + ' in the saved link. Correct it if the official page says otherwise.';
     var opts = [[0, 'Off'], [3, '3 days before'], [7, '1 week before']];
     var html = '<p class="h2">Deadline</p><p class="s">' + esc(hint) + '</p>'
       + '<label class="lbl" for="dDate">Date</label><input id="dDate" class="inp" type="date" value="' + esc(dateVal) + '">'
@@ -2215,10 +2266,10 @@
       case 'retry':
         closeSheet();
         SM.retry(id, '');
-        toast(S.settings.hasKey ? 'Analyzing again' : 'Add a Claude API key in Settings first');
+        toast(S.settings.hasKey ? 'Analyzing again' : 'Add a ' + AI() + ' API key in Settings first');
         break;
       case 'context':
-        promptSheet({ title: 'Add context', hint: 'Describe what the link is about. Claude uses it when the page itself cannot be read.', multiline: true, ok: 'Save & retry' }, function (v) {
+        promptSheet({ title: 'Add context', hint: 'Describe what the link is about. ' + AI() + ' uses it when the page itself cannot be read.', multiline: true, ok: 'Save & retry' }, function (v) {
           SM.retry(id, v);
           toast('Analyzing again');
         });
@@ -2287,9 +2338,16 @@
         render(true);
         break;
       }
+      case 'provider': {
+        saveSettings({ provider: el.getAttribute('data-v') });
+        load();
+        render(false);
+        toast(S.settings.hasKey ? 'Links are now analyzed with ' + AI() : 'Add your ' + AI() + ' API key to start');
+        break;
+      }
       case 'wSaveKey': {
         var k = document.getElementById('setKey').value.trim();
-        if (!/^sk-ant-/.test(k)) { toast('Claude API keys start with sk-ant-'); break; }
+        if (!keyLooksRight(k)) break;
         if (SM.setApiKey(k)) { load(); welcomeStep = 3; render(true); toast('Key saved'); }
         else toast('Could not save the key');
         break;
@@ -2301,7 +2359,7 @@
       case 'countryFilter': countryFilter = el.getAttribute('data-v'); render(false); break;
       case 'countries': closeSheet(); countrySheet(id); break;
       case 'countryReanalyze':
-        confirmSheet('Find their countries?', 'Claude reads each one again to add its country. Each costs one analysis. Countries you set yourself are kept.', 'Analyze', function () {
+        confirmSheet('Find their countries?', AI() + ' reads each one again to add its country. Each costs one analysis. Countries you set yourself are kept.', 'Analyze', function () {
           var n = SM.reanalyzeMissingCountries();
           toast(n ? 'Analyzing ' + n + ' opportunit' + (n === 1 ? 'y' : 'ies') : 'Nothing to analyze');
         });
@@ -2310,16 +2368,16 @@
       case 'refOpen': if (l && l.ref_links[Number(el.getAttribute('data-i'))]) SM.openUrl(l.ref_links[Number(el.getAttribute('data-i'))].url); break;
       case 'refRemove': SM.removeRefLink(id, Number(el.getAttribute('data-i'))); break;
       case 'refAdd':
-        promptSheet({ title: 'Add reference link', hint: 'The official call, guidelines or an FAQ that explains this opportunity. Claude reads it and updates the brief, deadline, country and plan.', placeholder: 'https://', ok: 'Add and analyze' }, function (v) {
+        promptSheet({ title: 'Add reference link', hint: 'The official call, guidelines or an FAQ that explains this opportunity. ' + AI() + ' reads it and updates the brief, deadline, country and plan.', placeholder: 'https://', ok: 'Add and analyze' }, function (v) {
           if (!v.trim()) return;
           var r = JSON.parse(SM.addRefLink(id, v.trim()));
-          if (r.ok) { refsOpen[id] = true; toast('Added. Claude is reading it.'); }
+          if (r.ok) { refsOpen[id] = true; toast('Added. ' + AI() + ' is reading it.'); }
           else toast(r.error || 'Could not add the link');
         });
         break;
       case 'planToggle': planOpen[id] = !planOpen[id]; render(false); break;
       case 'planReanalyze':
-        confirmSheet('Analyze these opportunities?', 'Claude reads each one again to estimate the work and list the preparation steps. Each costs one analysis. Deadlines and steps you set yourself are kept.', 'Analyze', function () {
+        confirmSheet('Analyze these opportunities?', AI() + ' reads each one again to estimate the work and list the preparation steps. Each costs one analysis. Deadlines and steps you set yourself are kept.', 'Analyze', function () {
           var n = SM.reanalyzeMissingPlans();
           toast(n ? 'Analyzing ' + n + ' opportunit' + (n === 1 ? 'y' : 'ies') : 'Nothing to analyze');
         });
@@ -2390,7 +2448,7 @@
       case 'saveKey': {
         var key = document.getElementById('setKey').value.trim();
         if (!key) { toast('Paste your API key first'); break; }
-        if (!/^sk-ant-/.test(key)) { toast('Claude API keys start with sk-ant-'); break; }
+        if (!keyLooksRight(key)) break;
         if (SM.setApiKey(key)) {
           load(); render(false);
           var res = document.getElementById('keyResult');
@@ -2406,7 +2464,7 @@
           load(); render(false);
         });
         break;
-      case 'getKey': SM.openUrl('https://console.anthropic.com/settings/keys'); break;
+      case 'getKey': SM.openUrl(providerInfo(S.settings.provider).keyUrl); break;
       case 'toggleAuto': saveSettings({ autoFile: !S.settings.autoFile }); el.classList.toggle('on', S.settings.autoFile); break;
       case 'export': SM.exportData(); break;
       case 'import': SM.importData(); break;
@@ -2422,15 +2480,39 @@
     }
   }
 
+  /** A quick format check before saving a key; each service's keys look different. */
+  function keyLooksRight(k) {
+    var p = S.settings.provider || 'claude';
+    if (p === 'claude' && !/^sk-ant-/.test(k)) { toast('Claude API keys start with sk-ant-'); return false; }
+    if (k.length < 20 || /\s/.test(k)) { toast('That does not look like a complete API key'); return false; }
+    return true;
+  }
+
   function testKey() {
     var res = document.getElementById('keyResult');
     if (res) { res.className = 'src'; res.textContent = 'Testing…'; }
+    var provider = S.settings.provider || 'claude';
     var id = callbackSeq++;
-    callbacks[id] = function (result) {
+    callbacks[id] = function (raw) {
+      var out = {};
+      try { out = JSON.parse(raw); } catch (e) { out = raw === 'ok' ? { ok: true, models: [] } : { ok: false, error: String(raw) }; }
       var r = document.getElementById('keyResult');
-      if (!r) return;
-      if (result === 'ok') { r.className = 'ok'; r.textContent = 'Connected. Claude is ready.'; }
-      else { r.className = 'bad'; r.textContent = result; }
+      if (out.ok) {
+        var models = out.models || [];
+        if (provider !== 'claude' && models.length) {
+          modelChoices[provider] = models;
+          if (current() === '#/settings') render(false);
+          r = document.getElementById('keyResult');
+        }
+        var usable = provider === 'claude' || !models.length || models.indexOf(S.settings.model) >= 0;
+        if (r) {
+          r.className = usable ? 'ok' : 'bad';
+          r.textContent = usable ? 'Connected. ' + AI() + ' is ready.' : 'Connected, but ' + S.settings.model + ' is not available to this key. Choose a model below.';
+        }
+      } else if (r) {
+        r.className = 'bad';
+        r.textContent = out.error || 'The test failed.';
+      }
     };
     SM.testApiKey(id);
   }

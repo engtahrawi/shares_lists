@@ -35,10 +35,33 @@ final class Prefs {
         return sp.getString("name", "");
     }
 
+    /** The AI service that analyzes links: claude, gemini, deepseek or grok. */
+    String provider() {
+        String p = sp.getString("provider", "claude");
+        return ClaudeClient.isProvider(p) ? p : "claude";
+    }
+
+    void setProvider(String p) {
+        if (ClaudeClient.isProvider(p)) sp.edit().putString("provider", p).apply();
+    }
+
+    /** Preference keys are the original ones for Claude, so existing keys and models keep working. */
+    private static String suffix(String p) {
+        return "claude".equals(p) ? "" : "_" + p;
+    }
+
     String model() {
-        String m = sp.getString("model", MODEL_OPUS);
-        if (!MODEL_OPUS.equals(m) && !MODEL_SONNET.equals(m) && !MODEL_HAIKU.equals(m)) return MODEL_OPUS;
-        return m;
+        return modelFor(provider());
+    }
+
+    String modelFor(String p) {
+        if ("claude".equals(p)) {
+            String m = sp.getString("model", MODEL_OPUS);
+            if (!MODEL_OPUS.equals(m) && !MODEL_SONNET.equals(m) && !MODEL_HAIKU.equals(m)) return MODEL_OPUS;
+            return m;
+        }
+        String m = sp.getString("model" + suffix(p), "").trim();
+        return m.isEmpty() ? ClaudeClient.defaultModel(p) : m;
     }
 
     /** "auto" (match the source), "en" or "ar". */
@@ -54,7 +77,7 @@ final class Prefs {
     void save(String name, String model, String lang, boolean autoFile) {
         sp.edit()
                 .putString("name", name)
-                .putString("model", model)
+                .putString("model" + suffix(provider()), model)
                 .putString("lang", lang)
                 .putBoolean("autoFile", autoFile)
                 .apply();
@@ -70,7 +93,11 @@ final class Prefs {
     }
 
     boolean hasApiKey() {
-        return sp.contains("apiKeyEnc");
+        return hasApiKeyFor(provider());
+    }
+
+    boolean hasApiKeyFor(String p) {
+        return sp.contains("apiKeyEnc" + suffix(p));
     }
 
     /** A random id for this installation; links saved here are analyzed here. */
@@ -173,8 +200,12 @@ final class Prefs {
     }
 
     String apiKey() {
-        String enc = sp.getString("apiKeyEnc", null);
-        String iv = sp.getString("apiKeyIv", null);
+        return apiKeyFor(provider());
+    }
+
+    String apiKeyFor(String p) {
+        String enc = sp.getString("apiKeyEnc" + suffix(p), null);
+        String iv = sp.getString("apiKeyIv" + suffix(p), null);
         if (enc == null || iv == null) return null;
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -187,9 +218,11 @@ final class Prefs {
         }
     }
 
+    /** Saves or removes the key of the current provider. */
     boolean setApiKey(String key) {
+        String x = suffix(provider());
         if (key == null || key.trim().isEmpty()) {
-            sp.edit().remove("apiKeyEnc").remove("apiKeyIv").remove("apiKeyHint").apply();
+            sp.edit().remove("apiKeyEnc" + x).remove("apiKeyIv" + x).remove("apiKeyHint" + x).apply();
             return true;
         }
         String k = key.trim();
@@ -199,9 +232,9 @@ final class Prefs {
             byte[] enc = cipher.doFinal(k.getBytes(StandardCharsets.UTF_8));
             String hint = k.length() > 8 ? k.substring(0, 7) + "…" + k.substring(k.length() - 4) : "set";
             sp.edit()
-                    .putString("apiKeyEnc", Base64.encodeToString(enc, Base64.NO_WRAP))
-                    .putString("apiKeyIv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-                    .putString("apiKeyHint", hint)
+                    .putString("apiKeyEnc" + x, Base64.encodeToString(enc, Base64.NO_WRAP))
+                    .putString("apiKeyIv" + x, Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+                    .putString("apiKeyHint" + x, hint)
                     .apply();
             return true;
         } catch (Exception e) {
@@ -210,7 +243,17 @@ final class Prefs {
     }
 
     String apiKeyHint() {
-        return sp.getString("apiKeyHint", "");
+        return sp.getString("apiKeyHint" + suffix(provider()), "");
+    }
+
+    /** Removes every saved key (all providers). */
+    void removeAllKeys() {
+        SharedPreferences.Editor e = sp.edit();
+        for (String p : ClaudeClient.PROVIDERS) {
+            String x = suffix(p);
+            e.remove("apiKeyEnc" + x).remove("apiKeyIv" + x).remove("apiKeyHint" + x);
+        }
+        e.apply();
     }
 
     private static SecretKey secretKey() throws Exception {

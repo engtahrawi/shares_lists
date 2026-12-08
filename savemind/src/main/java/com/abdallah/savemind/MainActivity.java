@@ -309,6 +309,11 @@ public class MainActivity extends Activity {
                 JSONObject settings = new JSONObject();
                 settings.put("name", p.name());
                 settings.put("model", p.model());
+                settings.put("provider", p.provider());
+                settings.put("providerName", ClaudeClient.providerName(p.provider()));
+                JSONObject keys = new JSONObject();
+                for (String pr : ClaudeClient.PROVIDERS) keys.put(pr, p.hasApiKeyFor(pr));
+                settings.put("keys", keys);
                 settings.put("lang", p.briefLanguage());
                 settings.put("autoFile", p.autoFile());
                 settings.put("hasKey", p.hasApiKey());
@@ -735,11 +740,18 @@ public class MainActivity extends Activity {
                 Prefs p = prefs();
                 String name = o.optString("name", p.name()).trim();
                 if (name.length() > 40) name = name.substring(0, 40);
-                String model = o.optString("model", p.model());
+                boolean switched = o.has("provider") && !o.optString("provider").equals(p.provider());
+                if (o.has("provider")) p.setProvider(o.optString("provider"));
+                String model = o.optString("model", p.model()).trim();
+                if (model.isEmpty() || model.length() > 80) model = p.model();
                 String lang = o.optString("lang", p.briefLanguage());
                 if (!lang.equals("auto") && !lang.equals("en") && !lang.equals("ar")) lang = "auto";
                 p.save(name, model, lang, o.optBoolean("autoFile", p.autoFile()));
                 if (o.optBoolean("onboarded", false)) p.setOnboarded();
+                if (switched && p.hasApiKey()) {
+                    db().requeueKeyFailures();
+                    Analyzer.kick(MainActivity.this);
+                }
                 ChangeBus.post();
             } catch (JSONException ignored) {
                 // malformed input from the page is ignored
@@ -764,7 +776,8 @@ public class MainActivity extends Activity {
                 public void run() {
                     Prefs p = prefs();
                     String key = p.apiKey();
-                    String result = key == null ? "No API key saved yet." : ClaudeClient.testKey(key, p.model());
+                    String result = key == null ? "{\"ok\":false,\"error\":\"No API key saved yet.\"}"
+                            : ClaudeClient.listModels(p.provider(), key);
                     callback(callbackId, result);
                 }
             }).start();
@@ -811,7 +824,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void deleteAllData(boolean includeKey) {
             db().deleteAll();
-            if (includeKey) prefs().setApiKey(null);
+            if (includeKey) prefs().removeAllKeys();
             ChangeBus.post();
         }
 

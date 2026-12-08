@@ -34,6 +34,49 @@ final class ClaudeClient {
             "Buy", "Review", "Reference", "Follow Up"
     };
 
+    // ----------------------------------------------------------------- providers
+
+    static final String[] PROVIDERS = {"claude", "gemini", "deepseek", "grok"};
+
+    static boolean isProvider(String p) {
+        for (String x : PROVIDERS) if (x.equals(p)) return true;
+        return false;
+    }
+
+    static String providerName(String p) {
+        if ("gemini".equals(p)) return "Gemini";
+        if ("deepseek".equals(p)) return "DeepSeek";
+        if ("grok".equals(p)) return "Grok";
+        return "Claude";
+    }
+
+    /** A starting model per provider; the Settings screen lists what the key can actually use. */
+    static String defaultModel(String p) {
+        if ("gemini".equals(p)) return "gemini-2.5-flash";
+        if ("deepseek".equals(p)) return "deepseek-chat";
+        if ("grok".equals(p)) return "grok-4";
+        return Prefs.MODEL_OPUS;
+    }
+
+    /** For providers that only guarantee JSON, not a schema: the exact shape to return. */
+    private static String join(String[] items) {
+        StringBuilder b = new StringBuilder();
+        for (String x : items) {
+            if (b.length() > 0) b.append(", ");
+            b.append(x);
+        }
+        return b.toString();
+    }
+
+    /** For providers that only guarantee JSON, not a schema: the exact shape to return. */
+    private static final String JSON_FORMAT =
+            "\n\nReply with one JSON object only, no prose and no code fences, with exactly these keys: "
+                    + "title (string), summary (string), content_type (one of: " + join(CONTENT_TYPES) + "), "
+                    + "topic (string), tags (array of strings), suggested_existing_collection_id (integer, 0 when none), "
+                    + "suggested_new_collection_name (string), recommended_action (one of: " + join(ACTIONS) + "), "
+                    + "confidence (number from 0 to 1), content_sufficient (boolean), deadline (string), "
+                    + "effort_days (integer), countries (array of strings), prep_steps (array of strings).";
+
     private static final String SYSTEM =
             "You are the analysis engine of SaveMind, an app where people save links to revisit "
                     + "later. For each saved link you receive whatever was actually retrievable: page "
@@ -127,8 +170,9 @@ final class ClaudeClient {
 
     private ClaudeClient() {}
 
-    static Analysis analyze(String apiKey, String model, String userContent, String languageRule,
+    static Analysis analyze(String provider, String apiKey, String model, String userContent, String languageRule,
                             JSONArray collections) throws ClaudeException {
+        if (!"claude".equals(provider)) return analyzeOther(provider, apiKey, model, userContent, languageRule, collections);
         JSONObject body;
         try {
             body = request(model, userContent, languageRule, true);
@@ -142,8 +186,198 @@ final class ClaudeClient {
             body.remove("fallbacks");
             res = post(apiKey, body, false);
         }
-        checkStatus(res);
+        checkStatus(res, "Claude");
         return parse(res.body, collections);
+    }
+
+    // ------------------------------------------------------- Gemini, DeepSeek, Grok
+
+    private static Analysis analyzeOther(String provider, String apiKey, String model, String userContent,
+                                         String languageRule, JSONArray collections) throws ClaudeException {
+        String name = providerName(provider);
+        String system = SYSTEM + "\n\nLanguage: " + languageRule + JSON_FORMAT;
+        String url;
+        String[][] headers;
+        JSONObject body = new JSONObject();
+        try {
+            if ("gemini".equals(provider)) {
+                url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+                headers = new String[][]{{"x-goog-api-key", apiKey}};
+                body.put("systemInstruction", new JSONObject().put("parts",
+                        new JSONArray().put(new JSONObject().put("text", system))));
+                body.put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts",
+                        new JSONArray().put(new JSONObject().put("text", userContent)))));
+                body.put("generationConfig", new JSONObject().put("responseMimeType", "application/json")
+                        .put("maxOutputTokens", 8000));
+            } else {
+                url = "deepseek".equals(provider) ? "https://api.deepseek.com/chat/completions"
+                        : "https://api.x.ai/v1/chat/completions";
+                headers = new String[][]{{"authorization", "Bearer " + apiKey}};
+                body.put("model", model);
+                body.put("max_tokens", 8000);
+                body.put("response_format", new JSONObject().put("type", "json_object"));
+                body.put("messages", new JSONArray()
+                        .put(new JSONObject().put("role", "system").put("content", system))
+                        .put(new JSONObject().put("role", "user").put("content", userContent)));
+            }
+        } catch (JSONException e) {
+            throw new ClaudeException("bad_request", "Could not build the request.", false);
+        }
+        HttpResult res = send(url, headers, body, name);
+        checkStatus(res, name);
+        try {
+            JSONObject resp = new JSONObject(res.body);
+            String text;
+            long in = 0, out = 0;
+            if ("gemini".equals(provider)) {
+                JSONArray cands = resp.optJSONArray("candidates");
+                JSONObject cand = cands == null ? null : cands.optJSONObject(0);
+                if (cand == null) {
+                    JSONObject fb = resp.optJSONObject("promptFeedback");
+                    if (fb != null && fb.has("blockReason")) throw new ClaudeException("refusal", name + " declined to analyze this link.", false);
+                    throw new ClaudeException("empty", name + " returned no analysis.", true);
+                }
+                String finish = cand.optString("finishReason", "");
+                if ("SAFETY".equals(finish) || "PROHIBITED_CONTENT".equals(finish)) {
+                    throw new ClaudeException("refusal", name + " declined to analyze this link.", false);
+                }
+                if ("MAX_TOKENS".equals(finish)) throw new ClaudeException("max_tokens", "The analysis was cut off. Retry to try again.", false);
+                StringBuilder b = new StringBuilder();
+                JSONObject content = cand.optJSONObject("content");
+                JSONArray parts = content == null ? null : content.optJSONArray("parts");
+                for (int i = 0; parts != null && i < parts.length(); i++) {
+                    JSONObject part = parts.optJSONObject(i);
+                    if (part != null && !part.optBoolean("thought", false)) b.append(part.optString("text", ""));
+                }
+                text = b.toString();
+                JSONObject usage = resp.optJSONObject("usageMetadata");
+                if (usage != null) {
+                    in = usage.optLong("promptTokenCount", 0);
+                    out = usage.optLong("candidatesTokenCount", 0) + usage.optLong("thoughtsTokenCount", 0);
+                }
+            } else {
+                JSONArray choices = resp.optJSONArray("choices");
+                JSONObject choice = choices == null ? null : choices.optJSONObject(0);
+                if (choice == null) throw new ClaudeException("empty", name + " returned no analysis.", true);
+                String finish = choice.optString("finish_reason", "");
+                if ("length".equals(finish)) throw new ClaudeException("max_tokens", "The analysis was cut off. Retry to try again.", false);
+                if ("content_filter".equals(finish)) throw new ClaudeException("refusal", name + " declined to analyze this link.", false);
+                JSONObject msg = choice.optJSONObject("message");
+                text = msg == null || msg.isNull("content") ? "" : msg.optString("content", "");
+                JSONObject usage = resp.optJSONObject("usage");
+                if (usage != null) {
+                    in = usage.optLong("prompt_tokens", 0);
+                    out = usage.optLong("completion_tokens", 0);
+                }
+            }
+            if (text.trim().isEmpty()) throw new ClaudeException("empty", name + " returned no analysis.", true);
+            Analysis a = parseAnalysis(stripFences(text), collections, name);
+            a.inputTokens = in;
+            a.outputTokens = out;
+            a.servedModel = resp.optString("model", resp.optString("modelVersion", model));
+            return a;
+        } catch (JSONException e) {
+            throw new ClaudeException("schema", name + "'s answer could not be read. Retry to try again.", true);
+        }
+    }
+
+    /** Some models wrap JSON in a code fence even when asked not to. */
+    static String stripFences(String t) {
+        String s = t.trim();
+        if (s.startsWith("```")) {
+            int nl = s.indexOf('\n');
+            if (nl > 0) s = s.substring(nl + 1);
+            if (s.endsWith("```")) s = s.substring(0, s.length() - 3);
+        }
+        int a = s.indexOf('{'), b = s.lastIndexOf('}');
+        return a >= 0 && b > a ? s.substring(a, b + 1) : s;
+    }
+
+    private static HttpResult send(String url, String[][] headers, JSONObject body, String name) throws ClaudeException {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(15_000);
+            c.setReadTimeout(180_000);
+            c.setRequestProperty("content-type", "application/json");
+            for (String[] h : headers) c.setRequestProperty(h[0], h[1]);
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(payload.length);
+            OutputStream out = c.getOutputStream();
+            try {
+                out.write(payload);
+            } finally {
+                out.close();
+            }
+            HttpResult r = new HttpResult();
+            r.code = c.getResponseCode();
+            r.retryAfter = c.getHeaderField("retry-after");
+            r.body = readAll(r.code >= 400 ? c.getErrorStream() : c.getInputStream());
+            c.disconnect();
+            return r;
+        } catch (IOException e) {
+            throw new ClaudeException("network", "Could not reach " + name + ". Will retry when online.", true);
+        }
+    }
+
+    /**
+     * Checks the key and lists the models it can use: {"ok":true,"models":[...]} or
+     * {"ok":false,"error":"..."}. Lists cost nothing.
+     */
+    static String listModels(String provider, String apiKey) {
+        String name = providerName(provider);
+        String url;
+        String[] header;
+        if ("gemini".equals(provider)) {
+            url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
+            header = new String[]{"x-goog-api-key", apiKey};
+        } else if ("deepseek".equals(provider)) {
+            url = "https://api.deepseek.com/models";
+            header = new String[]{"authorization", "Bearer " + apiKey};
+        } else if ("grok".equals(provider)) {
+            url = "https://api.x.ai/v1/models";
+            header = new String[]{"authorization", "Bearer " + apiKey};
+        } else {
+            url = "https://api.anthropic.com/v1/models?limit=100";
+            header = new String[]{"x-api-key", apiKey};
+        }
+        JSONObject out = new JSONObject();
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15_000);
+            c.setReadTimeout(20_000);
+            c.setRequestProperty(header[0], header[1]);
+            if ("claude".equals(provider)) c.setRequestProperty("anthropic-version", VERSION);
+            int code = c.getResponseCode();
+            String text = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            c.disconnect();
+            if (code == 401 || code == 403 || (code == 400 && text.toLowerCase().contains("api key"))) {
+                return out.put("ok", false).put("error", name + " rejected the API key. Check that it was copied completely.").toString();
+            }
+            if (code != 200) return out.put("ok", false).put("error", name + " answered HTTP " + code + ": " + errorMessage(text)).toString();
+            JSONObject o = new JSONObject(text);
+            JSONArray models = new JSONArray();
+            JSONArray list = o.optJSONArray("gemini".equals(provider) ? "models" : "data");
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject m = list.optJSONObject(i);
+                if (m == null) continue;
+                if ("gemini".equals(provider)) {
+                    JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+                    if (methods == null || !methods.toString().contains("generateContent")) continue;
+                    String id = m.optString("name", "").replaceFirst("^models/", "");
+                    if (id.startsWith("gemini")) models.put(id);
+                } else {
+                    String id = m.optString("id", "");
+                    if (!id.isEmpty() && !id.contains("image") && !id.contains("embed")) models.put(id);
+                }
+            }
+            return out.put("ok", true).put("models", models).toString();
+        } catch (IOException e) {
+            return "{\"ok\":false,\"error\":\"Could not reach " + name + ". Check your internet connection.\"}";
+        } catch (JSONException e) {
+            return "{\"ok\":false,\"error\":\"" + name + " sent an unexpected answer.\"}";
+        }
     }
 
     /** Verifies the key and the model's availability without spending tokens. */
@@ -250,12 +484,15 @@ final class ClaudeClient {
         }
     }
 
-    private static void checkStatus(HttpResult r) throws ClaudeException {
+    private static void checkStatus(HttpResult r, String name) throws ClaudeException {
         if (r.code == 200) return;
         String msg = errorMessage(r.body);
+        if (r.code == 400 && msg.toLowerCase().contains("api key")) r.code = 401; // Gemini reports a bad key as 400
         switch (r.code) {
             case 401:
-                throw new ClaudeException("auth", "Claude API key was rejected. Update it in Settings.", false);
+                throw new ClaudeException("auth", name + " API key was rejected. Update it in Settings.", false);
+            case 402:
+                throw new ClaudeException("billing", "Your " + name + " account has no balance left: " + msg, false);
             case 403:
                 throw new ClaudeException("permission", "This API key is not allowed to use the model: " + msg, false);
             case 404:
@@ -263,17 +500,17 @@ final class ClaudeClient {
             case 413:
                 throw new ClaudeException("too_large", "The page was too large to analyze.", false);
             case 429:
-                throw new ClaudeException("rate_limit", "Claude is rate limiting requests. Will retry.", true);
+                throw new ClaudeException("rate_limit", name + " is rate limiting requests. Will retry.", true);
             case 400:
-                if (msg.toLowerCase().contains("credit")) {
-                    throw new ClaudeException("billing", "Your Claude account has no credit left: " + msg, false);
+                if (msg.toLowerCase().contains("credit") || msg.toLowerCase().contains("balance")) {
+                    throw new ClaudeException("billing", "Your " + name + " account has no credit left: " + msg, false);
                 }
-                throw new ClaudeException("bad_request", "Claude could not process this link: " + msg, false);
+                throw new ClaudeException("bad_request", name + " could not process this link: " + msg, false);
             default:
                 if (r.code >= 500) {
-                    throw new ClaudeException("server", "Claude is temporarily unavailable. Will retry.", true);
+                    throw new ClaudeException("server", name + " is temporarily unavailable. Will retry.", true);
                 }
-                throw new ClaudeException("http_" + r.code, "Claude answered HTTP " + r.code + ": " + msg, false);
+                throw new ClaudeException("http_" + r.code, name + " answered HTTP " + r.code + ": " + msg, false);
         }
     }
 
@@ -299,7 +536,24 @@ final class ClaudeClient {
                 }
             }
             if (text == null) throw new ClaudeException("empty", "Claude returned no analysis.", true);
+            Analysis a = parseAnalysis(text, collections, "Claude");
+            JSONObject usage = resp.optJSONObject("usage");
+            if (usage != null) {
+                a.inputTokens = usage.optLong("input_tokens", 0)
+                        + usage.optLong("cache_creation_input_tokens", 0)
+                        + usage.optLong("cache_read_input_tokens", 0);
+                a.outputTokens = usage.optLong("output_tokens", 0);
+            }
+            a.servedModel = resp.optString("model", "");
+            return a;
+        } catch (JSONException e) {
+            throw new ClaudeException("schema", "Claude's answer could not be read. Retry to try again.", true);
+        }
+    }
 
+    /** Validates the JSON analysis any provider returned. */
+    static Analysis parseAnalysis(String text, JSONArray collections, String name) throws ClaudeException {
+        try {
             JSONObject o = new JSONObject(text.trim());
             Analysis a = new Analysis();
             a.title = clip(o.optString("title", ""), 140);
@@ -338,18 +592,9 @@ final class ClaudeClient {
             }
 
             a.countries = validCountries(o.optJSONArray("countries"));
-
-            JSONObject usage = resp.optJSONObject("usage");
-            if (usage != null) {
-                a.inputTokens = usage.optLong("input_tokens", 0)
-                        + usage.optLong("cache_creation_input_tokens", 0)
-                        + usage.optLong("cache_read_input_tokens", 0);
-                a.outputTokens = usage.optLong("output_tokens", 0);
-            }
-            a.servedModel = resp.optString("model", "");
             return a;
         } catch (JSONException e) {
-            throw new ClaudeException("schema", "Claude's answer could not be read. Retry to try again.", true);
+            throw new ClaudeException("schema", name + "'s answer could not be read. Retry to try again.", true);
         }
     }
 

@@ -22,7 +22,9 @@ function createBridge(ctx) {
         collections: store.allCollections(),
         settings: {
           name: store.name(), model: store.model(), lang: store.briefLanguage(), autoFile: store.autoFile(),
-          hasKey: store.hasApiKey(), keyHint: store.apiKeyHint(), onboarded: store.onboarded()
+          hasKey: store.hasApiKey(), keyHint: store.apiKeyHint(), onboarded: store.onboarded(),
+          provider: store.provider(), providerName: claude.providerName(store.provider()),
+          keys: { claude: store.hasApiKeyFor('claude'), gemini: store.hasApiKeyFor('gemini'), deepseek: store.hasApiKeyFor('deepseek'), grok: store.hasApiKeyFor('grok') }
         },
         account: {
           available: sync.available(), signedIn: store.signedIn(), email: s && s.email ? s.email : '',
@@ -243,10 +245,15 @@ function createBridge(ctx) {
       let o;
       try { o = JSON.parse(json); } catch (e) { return; }
       let name = String(o.name != null ? o.name : store.name()).trim().slice(0, 40);
+      const switched = o.provider && o.provider !== store.provider();
+      if (o.provider) store.setProvider(o.provider);
+      let model = String(o.model || '').trim();
+      if (!model || model.length > 80) model = store.model();
       let lang = o.lang || store.briefLanguage();
       if (!['auto', 'en', 'ar'].includes(lang)) lang = 'auto';
-      store.saveSettings(name, o.model || store.model(), lang, o.autoFile != null ? !!o.autoFile : store.autoFile());
+      store.saveSettings(name, model, lang, o.autoFile != null ? !!o.autoFile : store.autoFile());
       if (o.onboarded) { store.prefs.onboarded = true; store.save(); }
+      if (switched && store.hasApiKey()) { store.requeueKeyFailures(); analyzer.kick(); }
       store.changed();
     },
 
@@ -262,8 +269,8 @@ function createBridge(ctx) {
 
     testApiKey(callbackId) {
       const key = store.apiKey();
-      const p = key ? claude.testKey(key, store.model()) : Promise.resolve('No API key saved yet.');
-      p.then((r) => platform.callback(callbackId, r));
+      const p = key ? claude.listModels(store.provider(), key) : Promise.resolve({ ok: false, error: 'No API key saved yet.' });
+      p.then((r) => platform.callback(callbackId, JSON.stringify(r)));
     },
 
     exportData() {
@@ -285,7 +292,7 @@ function createBridge(ctx) {
 
     deleteAllData(includeKey) {
       store.deleteAll();
-      if (includeKey) store.setApiKey(null);
+      if (includeKey) store.removeAllKeys();
       store.changed();
     },
 

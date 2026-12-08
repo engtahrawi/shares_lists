@@ -258,6 +258,65 @@ function device(url) {
     for (const t of rem.stepTimers.values()) clearTimeout(t);
   });
 
+  await test('Gemini, DeepSeek and Grok: requests, answers and model lists', async () => {
+    const pd = (t) => (parseDeadline(t) ? parseDeadline(t) : null);
+    const answer = { title: 'DAAD grant', summary: 'A grant.', content_type: 'opportunity', topic: 'Research', tags: ['PhD', '#Grant'],
+      suggested_existing_collection_id: 0, suggested_new_collection_name: 'Scholarships', recommended_action: 'Apply', confidence: 0.9,
+      content_sufficient: true, deadline: '2027-01-15', effort_days: 5, countries: ['de'], prep_steps: ['Write proposal'] };
+    // DeepSeek / Grok (OpenAI-style), with a code fence the model was told not to add
+    const ds = claude.otherRequest('deepseek', 'deepseek-chat', 'USER', 'English');
+    assert.strictEqual(ds.response_format.type, 'json_object');
+    assert.ok(ds.messages[0].content.includes('Reply with one JSON object'));
+    let a = claude.parseOther('deepseek', JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '```json\n' + JSON.stringify(answer) + '\n```' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 50 } }), [], pd);
+    assert.strictEqual(a.title, 'DAAD grant');
+    assert.deepStrictEqual(a.tags, ['phd', 'grant']);
+    assert.deepStrictEqual(a.countries, ['DE']);
+    assert.strictEqual(a.deadline, '2027-01-15');
+    assert.strictEqual(a.inputTokens, 100);
+    assert.throws(() => claude.parseOther('grok', JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: '{' } }] }), [], pd), /cut off/);
+    // Gemini, skipping thought parts
+    const gm = claude.otherRequest('gemini', 'gemini-x', 'USER', 'English');
+    assert.strictEqual(gm.generationConfig.responseMimeType, 'application/json');
+    a = claude.parseOther('gemini', JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'thinking...', thought: true }, { text: JSON.stringify(answer) }] } }],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 3 } }), [], pd);
+    assert.strictEqual(a.action, 'Apply');
+    assert.strictEqual(a.outputTokens, 8);
+    assert.throws(() => claude.parseOther('gemini', JSON.stringify({ candidates: [{ finishReason: 'SAFETY' }] }), [], pd), /declined/);
+    // Model lists through a stubbed fetch
+    const realFetch = global.fetch;
+    global.fetch = async (url) => ({ status: 200, text: async () => JSON.stringify(String(url).includes('googleapis')
+      ? { models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] }] }
+      : { data: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] }) });
+    try {
+      assert.deepStrictEqual((await claude.listModels('gemini', 'k')).models, ['gemini-2.5-flash']);
+      assert.deepStrictEqual((await claude.listModels('deepseek', 'k')).models, ['deepseek-chat', 'deepseek-reasoner']);
+      global.fetch = async () => ({ status: 400, text: async () => JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }) });
+      const bad = await claude.listModels('gemini', 'k');
+      assert.strictEqual(bad.ok, false);
+      assert.ok(/rejected/.test(bad.error));
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+
+  await test('keys and models are kept per provider', async () => {
+    const d = device(srv.url);
+    d.store.setApiKey('sk-ant-claude-key-1234567890');
+    d.store.setProvider('gemini');
+    assert.strictEqual(d.store.hasApiKey(), false);
+    assert.strictEqual(d.store.model(), 'gemini-2.5-flash');
+    d.store.setApiKey('AIzaGeminiKey1234567890');
+    d.store.saveSettings('A', 'gemini-pro-x', 'auto', false);
+    assert.strictEqual(d.store.apiKey(), 'AIzaGeminiKey1234567890');
+    d.store.setProvider('claude');
+    assert.strictEqual(d.store.apiKey(), 'sk-ant-claude-key-1234567890');
+    assert.strictEqual(d.store.model(), 'claude-opus-5-5');
+    assert.strictEqual(d.store.modelFor('gemini'), 'gemini-pro-x');
+    d.store.removeAllKeys();
+    assert.strictEqual(d.store.hasApiKeyFor('gemini'), false);
+  });
+
   srv.server.close();
   console.log(failures ? '\n' + failures + ' FAILED' : '\nall passed');
   process.exit(failures ? 1 : 0);

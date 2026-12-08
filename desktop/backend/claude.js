@@ -1,5 +1,6 @@
 'use strict';
-// Calls the Claude Messages API with the user's own key and validates the structured answer.
+// Calls the chosen AI service (Claude, Gemini, DeepSeek or Grok) with the user's own key and
+// validates the structured answer.
 // Mirrors savemind/src/main/java/com/abdallah/savemind/ClaudeClient.java.
 
 const SYSTEM = require('./prompt');
@@ -13,6 +14,21 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const CONTENT_TYPES = ['article', 'video', 'tool', 'code_repository', 'course', 'opportunity', 'event',
   'social_post', 'document', 'product', 'news', 'podcast', 'other'];
 const ACTIONS = ['Read Later', 'Watch Later', 'Listen Later', 'Try Tool', 'Apply', 'Register', 'Buy', 'Review', 'Reference', 'Follow Up'];
+
+const PROVIDERS = ['claude', 'gemini', 'deepseek', 'grok'];
+const NAMES = { claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok' };
+const DEFAULT_MODELS = { claude: 'claude-opus-5-5', gemini: 'gemini-2.5-flash', deepseek: 'deepseek-chat', grok: 'grok-4' };
+const isProvider = (p) => PROVIDERS.includes(p);
+const providerName = (p) => NAMES[p] || 'Claude';
+const defaultModel = (p) => DEFAULT_MODELS[p] || DEFAULT_MODELS.claude;
+
+/** For providers that only guarantee JSON, not a schema: the exact shape to return. */
+const JSON_FORMAT = '\n\nReply with one JSON object only, no prose and no code fences, with exactly these keys: '
+  + 'title (string), summary (string), content_type (one of: ' + CONTENT_TYPES.join(', ') + '), '
+  + 'topic (string), tags (array of strings), suggested_existing_collection_id (integer, 0 when none), '
+  + 'suggested_new_collection_name (string), recommended_action (one of: ' + ACTIONS.join(', ') + '), '
+  + 'confidence (number from 0 to 1), content_sufficient (boolean), deadline (string), '
+  + 'effort_days (integer), countries (array of strings), prep_steps (array of strings).';
 
 class ClaudeError extends Error {
   constructor(code, message, retryable) {
@@ -81,21 +97,23 @@ function errorMessage(text) {
   return (text || '').slice(0, 200);
 }
 
-function checkStatus(r) {
+function checkStatus(r, name = 'Claude') {
   if (r.code === 200) return;
   const msg = errorMessage(r.body);
-  switch (r.code) {
-    case 401: throw new ClaudeError('auth', 'Claude API key was rejected. Update it in Settings.', false);
+  const code = r.code === 400 && msg.toLowerCase().includes('api key') ? 401 : r.code; // Gemini reports a bad key as 400
+  switch (code) {
+    case 401: throw new ClaudeError('auth', name + ' API key was rejected. Update it in Settings.', false);
+    case 402: throw new ClaudeError('billing', 'Your ' + name + ' account has no balance left: ' + msg, false);
     case 403: throw new ClaudeError('permission', 'This API key is not allowed to use the model: ' + msg, false);
     case 404: throw new ClaudeError('model', 'Model not available for this API key. Choose another in Settings.', false);
     case 413: throw new ClaudeError('too_large', 'The page was too large to analyze.', false);
-    case 429: throw new ClaudeError('rate_limit', 'Claude is rate limiting requests. Will retry.', true);
+    case 429: throw new ClaudeError('rate_limit', name + ' is rate limiting requests. Will retry.', true);
     case 400:
-      if (msg.toLowerCase().includes('credit')) throw new ClaudeError('billing', 'Your Claude account has no credit left: ' + msg, false);
-      throw new ClaudeError('bad_request', 'Claude could not process this link: ' + msg, false);
+      if (/credit|balance/i.test(msg)) throw new ClaudeError('billing', 'Your ' + name + ' account has no credit left: ' + msg, false);
+      throw new ClaudeError('bad_request', name + ' could not process this link: ' + msg, false);
     default:
-      if (r.code >= 500) throw new ClaudeError('server', 'Claude is temporarily unavailable. Will retry.', true);
-      throw new ClaudeError('http_' + r.code, 'Claude answered HTTP ' + r.code + ': ' + msg, false);
+      if (code >= 500) throw new ClaudeError('server', name + ' is temporarily unavailable. Will retry.', true);
+      throw new ClaudeError('http_' + code, name + ' answered HTTP ' + code + ': ' + msg, false);
   }
 }
 
@@ -137,9 +155,30 @@ function parse(raw, collections, parseDeadline) {
   if (resp.stop_reason === 'max_tokens') throw new ClaudeError('max_tokens', 'The analysis was cut off. Retry to try again.', false);
   const block = (resp.content || []).find((b) => b.type === 'text');
   if (!block) throw new ClaudeError('empty', 'Claude returned no analysis.', true);
-  let o;
-  try { o = JSON.parse(block.text.trim()); } catch (e) { throw new ClaudeError('schema', "Claude's answer could not be read. Retry to try again.", true); }
+  const a = parseAnalysis(block.text, collections, parseDeadline, 'Claude');
+  const u = resp.usage || {};
+  a.inputTokens = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+  a.outputTokens = u.output_tokens || 0;
+  return a;
+}
 
+/** Some models wrap JSON in a code fence even when asked not to. */
+function stripFences(t) {
+  let s = String(t || '').trim();
+  if (s.startsWith('```')) {
+    const nl = s.indexOf('\n');
+    if (nl > 0) s = s.slice(nl + 1);
+    if (s.endsWith('```')) s = s.slice(0, -3);
+  }
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  return a >= 0 && b > a ? s.slice(a, b + 1) : s;
+}
+
+/** Validates the JSON analysis any provider returned. */
+function parseAnalysis(text, collections, parseDeadline, name) {
+  let o;
+  try { o = JSON.parse(String(text).trim()); } catch (e) { throw new ClaudeError('schema', name + "'s answer could not be read. Retry to try again.", true); }
+  if (!o || typeof o !== 'object') throw new ClaudeError('schema', name + "'s answer could not be read. Retry to try again.", true);
   const a = {};
   a.title = clip(o.title, 140);
   a.summary = clip(o.summary, 600);
@@ -174,13 +213,88 @@ function parse(raw, collections, parseDeadline) {
     }
   }
   a.countries = validCountries(o.countries);
-  const u = resp.usage || {};
-  a.inputTokens = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  a.outputTokens = u.output_tokens || 0;
+  a.inputTokens = 0;
+  a.outputTokens = 0;
   return a;
 }
 
-async function analyze(apiKey, model, userContent, languageRule, collections, parseDeadline) {
+/** Endpoint and headers for Gemini, DeepSeek and Grok. */
+function otherEndpoint(provider, apiKey, model) {
+  if (provider === 'gemini') {
+    return { url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', headers: { 'x-goog-api-key': apiKey } };
+  }
+  const url = provider === 'deepseek' ? 'https://api.deepseek.com/chat/completions' : 'https://api.x.ai/v1/chat/completions';
+  return { url, headers: { authorization: 'Bearer ' + apiKey } };
+}
+
+function otherRequest(provider, model, userContent, languageRule) {
+  const system = SYSTEM + '\n\nLanguage: ' + languageRule + JSON_FORMAT;
+  if (provider === 'gemini') {
+    return {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: userContent }] }],
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8000 }
+    };
+  }
+  return { model, max_tokens: 8000, response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: system }, { role: 'user', content: userContent }] };
+}
+
+function parseOther(provider, raw, collections, parseDeadline) {
+  const name = providerName(provider);
+  let resp;
+  try { resp = JSON.parse(raw); } catch (e) { throw new ClaudeError('schema', name + "'s answer could not be read. Retry to try again.", true); }
+  let text = '', inTok = 0, outTok = 0;
+  if (provider === 'gemini') {
+    const cand = (resp.candidates || [])[0];
+    if (!cand) {
+      if (resp.promptFeedback && resp.promptFeedback.blockReason) throw new ClaudeError('refusal', name + ' declined to analyze this link.', false);
+      throw new ClaudeError('empty', name + ' returned no analysis.', true);
+    }
+    if (cand.finishReason === 'SAFETY' || cand.finishReason === 'PROHIBITED_CONTENT') throw new ClaudeError('refusal', name + ' declined to analyze this link.', false);
+    if (cand.finishReason === 'MAX_TOKENS') throw new ClaudeError('max_tokens', 'The analysis was cut off. Retry to try again.', false);
+    text = ((cand.content && cand.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+    const u = resp.usageMetadata || {};
+    inTok = u.promptTokenCount || 0;
+    outTok = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
+  } else {
+    const choice = (resp.choices || [])[0];
+    if (!choice) throw new ClaudeError('empty', name + ' returned no analysis.', true);
+    if (choice.finish_reason === 'length') throw new ClaudeError('max_tokens', 'The analysis was cut off. Retry to try again.', false);
+    if (choice.finish_reason === 'content_filter') throw new ClaudeError('refusal', name + ' declined to analyze this link.', false);
+    text = (choice.message && choice.message.content) || '';
+    const u = resp.usage || {};
+    inTok = u.prompt_tokens || 0;
+    outTok = u.completion_tokens || 0;
+  }
+  if (!String(text).trim()) throw new ClaudeError('empty', name + ' returned no analysis.', true);
+  const a = parseAnalysis(stripFences(text), collections, parseDeadline, name);
+  a.inputTokens = inTok;
+  a.outputTokens = outTok;
+  return a;
+}
+
+async function postTo(url, headers, body, name) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 180000);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, headers), body: JSON.stringify(body), signal: ctrl.signal });
+    return { code: res.status, body: await res.text() };
+  } catch (e) {
+    throw new ClaudeError('network', 'Could not reach ' + name + '. Will retry when online.', true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function analyze(provider, apiKey, model, userContent, languageRule, collections, parseDeadline) {
+  if (provider && provider !== 'claude') {
+    const name = providerName(provider);
+    const ep = otherEndpoint(provider, apiKey, model);
+    const r = await postTo(ep.url, ep.headers, otherRequest(provider, model, userContent, languageRule), name);
+    checkStatus(r, name);
+    return parseOther(provider, r.body, collections, parseDeadline);
+  }
   const body = request(model, userContent, languageRule, true);
   const fallbacks = supportsFallbacks(model);
   let r = await post(apiKey, body, fallbacks);
@@ -206,4 +320,34 @@ async function testKey(apiKey, model) {
   }
 }
 
-module.exports = { analyze, testKey, ClaudeError, PROMPT_VERSION, CONTENT_TYPES, ACTIONS, parse, request, validCountries };
+/** Checks the key and lists the models it can use: { ok, models } or { ok: false, error }. Costs nothing. */
+async function listModels(provider, apiKey) {
+  const name = providerName(provider);
+  let url, headers;
+  if (provider === 'gemini') { url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200'; headers = { 'x-goog-api-key': apiKey }; }
+  else if (provider === 'deepseek') { url = 'https://api.deepseek.com/models'; headers = { authorization: 'Bearer ' + apiKey }; }
+  else if (provider === 'grok') { url = 'https://api.x.ai/v1/models'; headers = { authorization: 'Bearer ' + apiKey }; }
+  else { url = 'https://api.anthropic.com/v1/models?limit=100'; headers = { 'x-api-key': apiKey, 'anthropic-version': VERSION }; }
+  try {
+    const res = await fetch(url, { headers });
+    const text = await res.text();
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(text))) {
+      return { ok: false, error: name + ' rejected the API key. Check that it was copied completely.' };
+    }
+    if (res.status !== 200) return { ok: false, error: name + ' answered HTTP ' + res.status + ': ' + errorMessage(text) };
+    const o = JSON.parse(text);
+    let models;
+    if (provider === 'gemini') {
+      models = (o.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => String(m.name || '').replace(/^models\//, '')).filter((id) => id.startsWith('gemini'));
+    } else {
+      models = (o.data || []).map((m) => String(m.id || '')).filter((id) => id && !/image|embed/.test(id));
+    }
+    return { ok: true, models };
+  } catch (e) {
+    return { ok: false, error: 'Could not reach ' + name + '. Check your internet connection.' };
+  }
+}
+
+module.exports = { analyze, testKey, listModels, ClaudeError, PROMPT_VERSION, CONTENT_TYPES, ACTIONS, parse, parseOther,
+  request, otherRequest, validCountries, PROVIDERS, isProvider, providerName, defaultModel, stripFences };

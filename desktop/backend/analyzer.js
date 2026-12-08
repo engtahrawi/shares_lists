@@ -65,7 +65,7 @@ class Analyzer {
     if (page.image) v.image_url = page.image;
     if (page.title) v.page_title = page.title;
     try {
-      const a = await claude.analyze(key, model, content, languageRule(s.briefLanguage()), collections, parseDeadline);
+      const a = await claude.analyze(s.provider(), key, model, content, languageRule(s.briefLanguage()), collections, parseDeadline);
       let level = page.level;
       if (!a.contentSufficient && level === 'FULL') level = 'PARTIAL';
       for (const r of refs) {
@@ -85,6 +85,7 @@ class Analyzer {
       v.status = level === 'FULL' ? 'analyzed' : 'partial';
       v.error = null;
       v.analyzed_at = Date.now();
+      v.ai_by = claude.providerName(s.provider());
       v.attempts = 0;
       if (!link.deadline_locked) {
         const d = parseDeadline(a.deadline);

@@ -15,7 +15,7 @@ const SYNC_LINK_FIELDS = ['url', 'shared_text', 'source_app', 'saved_at', 'statu
   'page_title', 'summary', 'content_type', 'topic', 'tags', 'action_label', 'suggested_new_name', 'confidence',
   'reviewed', 'favorite', 'archived', 'notes', 'error', 'site_name', 'image_url', 'analyzed_at', 'title_locked',
   'tags_locked', 'action_locked', 'deadline_at', 'deadline_has_time', 'deadline_source', 'deadline_locked',
-  'remind_days', 'effort_days', 'effort_locked', 'steps', 'steps_locked', 'origin', 'countries', 'countries_locked', 'ref_links', 'progress', 'progress_at', 'completed_at', 'plan_rank'];
+  'remind_days', 'effort_days', 'effort_locked', 'steps', 'steps_locked', 'origin', 'countries', 'countries_locked', 'ref_links', 'progress', 'progress_at', 'completed_at', 'plan_rank', 'ai_by'];
 
 const INT_FIELDS = new Set(['reviewed', 'favorite', 'archived', 'title_locked', 'tags_locked', 'action_locked',
   'deadline_has_time', 'deadline_locked', 'remind_days', 'effort_locked', 'steps_locked', 'countries_locked']);
@@ -49,7 +49,7 @@ function blankLink() {
     site_name: null, image_url: null, analyzed_at: null, title_locked: 0, tags_locked: 0, action_locked: 0,
     deadline_at: null, deadline_has_time: 0, deadline_source: null, deadline_locked: 0, remind_days: 0, reminded: 0,
     effort_days: null, effort_locked: 0, steps: [], steps_locked: 0, uid: null, origin: null, dirty: 1,
-    countries: [], countries_locked: 0, ref_links: [], progress: null, progress_at: null, completed_at: null, plan_rank: null
+    countries: [], countries_locked: 0, ref_links: [], progress: null, progress_at: null, completed_at: null, plan_rank: null, ai_by: null
   };
 }
 
@@ -75,12 +75,12 @@ class Store {
       if (!Array.isArray(l.ref_links)) l.ref_links = [];
       if (l.countries_locked == null) l.countries_locked = 0;
     }
-    if ((this.data.prefs.syncSchema || 0) < 9) {
+    if ((this.data.prefs.syncSchema || 0) < 10) {
       // Fields added since (such as progress) may have been skipped by an older version when it
       // downloaded them: download everything once more and let unchanged links take the server copy.
       for (const l of this.data.links) if (!l.dirty && l.updated_at) l.updated_at -= 1;
       this.data.prefs.lastSeq = 0;
-      this.data.prefs.syncSchema = 9;
+      this.data.prefs.syncSchema = 10;
     }
     if (!this.data.prefs.deviceId) {
       this.data.prefs.deviceId = crypto.randomUUID();
@@ -122,25 +122,46 @@ class Store {
   deviceId() { return this.data.prefs.deviceId; }
   name() { return this.prefs.name != null ? this.prefs.name : ''; }
   onboarded() { return !!this.prefs.onboarded; }
-  model() {
-    const m = this.prefs.model;
-    return ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].includes(m) ? m : 'claude-opus-5-5';
+  /** The AI service that analyzes links: claude, gemini, deepseek or grok. */
+  provider() { return ['claude', 'gemini', 'deepseek', 'grok'].includes(this.prefs.provider) ? this.prefs.provider : 'claude'; }
+  setProvider(p) { if (['claude', 'gemini', 'deepseek', 'grok'].includes(p)) { this.prefs.provider = p; this.save(); } }
+  /** Pref names stay the original ones for Claude, so existing keys and models keep working. */
+  suffix(p) { return p === 'claude' ? '' : '_' + p; }
+  model() { return this.modelFor(this.provider()); }
+  modelFor(p) {
+    if (p === 'claude') {
+      const m = this.prefs.model;
+      return ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].includes(m) ? m : 'claude-opus-5-5';
+    }
+    const m = String(this.prefs['model' + this.suffix(p)] || '').trim();
+    return m || { gemini: 'gemini-2.5-flash', deepseek: 'deepseek-chat', grok: 'grok-4' }[p];
   }
   briefLanguage() { return this.prefs.lang || 'auto'; }
   autoFile() { return !!this.prefs.autoFile; }
   saveSettings(name, model, lang, autoFile) {
-    Object.assign(this.prefs, { name, model, lang, autoFile: !!autoFile });
+    Object.assign(this.prefs, { name, lang, autoFile: !!autoFile });
+    this.prefs['model' + this.suffix(this.provider())] = model;
     this.save();
   }
-  hasApiKey() { return !!this.prefs.apiKeyEnc; }
-  apiKey() { try { return this.prefs.apiKeyEnc ? this.secrets.decrypt(this.prefs.apiKeyEnc) : null; } catch (e) { return null; } }
-  apiKeyHint() { return this.prefs.apiKeyHint || ''; }
+  hasApiKey() { return this.hasApiKeyFor(this.provider()); }
+  hasApiKeyFor(p) { return !!this.prefs['apiKeyEnc' + this.suffix(p)]; }
+  apiKey() {
+    const enc = this.prefs['apiKeyEnc' + this.suffix(this.provider())];
+    try { return enc ? this.secrets.decrypt(enc) : null; } catch (e) { return null; }
+  }
+  apiKeyHint() { return this.prefs['apiKeyHint' + this.suffix(this.provider())] || ''; }
+  removeAllKeys() {
+    for (const p of ['claude', 'gemini', 'deepseek', 'grok']) { delete this.prefs['apiKeyEnc' + this.suffix(p)]; delete this.prefs['apiKeyHint' + this.suffix(p)]; }
+    this.save();
+  }
+  /** Saves or removes the key of the current provider. */
   setApiKey(key) {
     const k = (key || '').trim();
-    if (!k) { delete this.prefs.apiKeyEnc; delete this.prefs.apiKeyHint; this.save(); return true; }
+    const x = this.suffix(this.provider());
+    if (!k) { delete this.prefs['apiKeyEnc' + x]; delete this.prefs['apiKeyHint' + x]; this.save(); return true; }
     try {
-      this.prefs.apiKeyEnc = this.secrets.encrypt(k);
-      this.prefs.apiKeyHint = k.length > 8 ? k.slice(0, 7) + '…' + k.slice(-4) : 'set';
+      this.prefs['apiKeyEnc' + x] = this.secrets.encrypt(k);
+      this.prefs['apiKeyHint' + x] = k.length > 8 ? k.slice(0, 7) + '…' + k.slice(-4) : 'set';
       this.save();
       return true;
     } catch (e) {

@@ -110,7 +110,7 @@ final class Analyzer {
         if (!page.title.isEmpty()) v.put("page_title", page.title);
 
         try {
-            ClaudeClient.Analysis a = ClaudeClient.analyze(key, model, content,
+            ClaudeClient.Analysis a = ClaudeClient.analyze(prefs.provider(), key, model, content,
                     languageRule(prefs.briefLanguage()), collections);
             String level = page.level;
             if (!a.contentSufficient && Extractor.FULL.equals(level)) level = Extractor.PARTIAL;
@@ -139,6 +139,7 @@ final class Analyzer {
             v.put("status", Extractor.FULL.equals(level) ? Db.ST_ANALYZED : Db.ST_PARTIAL);
             v.put("error", (String) null);
             v.put("analyzed_at", System.currentTimeMillis());
+            v.put("ai_by", ClaudeClient.providerName(prefs.provider()));
             v.put("attempts", 0);
             if (link.optLong("deadline_locked") == 0) {
                 Deadlines.Value d = Deadlines.parse(a.deadline);
