@@ -106,6 +106,28 @@ with the same email and password as in the apps and sees only their own links.
   copy in `localStorage` and syncing straight with Supabase. Signing out removes the browser's copy.
 - Rebuild after changing the interface or backend: `node webapp/build.js`, then commit `docs/`.
 
+## Daily Bags (حقائب اليوم)
+
+A standalone web app (`docs/bags/`) for planning each day around prayer times instead of hours. Every day has
+five bags: after Fajr, during work, after lunch, after Maghrib and after Isha. Each bag holds the tasks for that
+part of the day, from work files to a repair at home.
+
+- **Today**: the five bags in order, the current one marked "now". Tick a task when it is done; tap it to rename,
+  categorize, move it to another bag or day, change its order inside the bag, or delete it (with undo). Arrows
+  move to other days.
+- **What's on my mind** (ما في راسي): a quick capture list. Tasks wait there without a bag until you place them.
+- **My tasks** (مهامي): every open task, filtered by category (incubator, consulting, PhD, home, personal), with
+  its bag and when it was last moved. Completed tasks can be shown and reopened.
+- **Carry over**: tasks left unfinished on earlier days are offered each morning: keep the same bag, pick
+  another, send back to the list, or mark done.
+- **Times**: Fajr, Maghrib and Isha are computed on the device for Gaza (Egyptian General Authority angles,
+  approximate). Work start and lunch time are set in Settings.
+- **Data** stays in the browser's storage on that device only. Settings has backup download and restore.
+- **Install**: open `https://engtahrawi.github.io/shares_lists/bags/` (once this folder is on the branch that
+  GitHub Pages serves) and choose *Add to Home screen* on Android or *Add to Dock* in Safari on the Mac. It then
+  opens like an app and works offline.
+- Plain HTML, CSS and JavaScript, no build step. Logic tests: `node --test tests/bags/core.test.js`.
+
 ## Welcome Abdallah
 
 A personal Android app for collecting links:
