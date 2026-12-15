@@ -412,6 +412,7 @@
   }
 
   function download(name, text) {
+    if (window.DailyBagsAndroid) { window.DailyBagsAndroid.saveBackup(name, text); return; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = name;
@@ -543,6 +544,9 @@
   }
   setInterval(tick, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+  /* Android back button: close an open sheet first. */
+  window.DailyBagsBack = () => { if (sheet) { closeSheet(); return true; } return false; };
 
   render();
   lastBag = C.currentBag(C.bagStarts(today(), S.settings, tzHours(today())), nowMin());

@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing comes from environment variables (GitHub Actions secrets).
+// The keystore itself is never committed to this public repository.
+def releaseKeystore = System.getenv('RELEASE_KEYSTORE_PATH')
+
+// The interface is the web app in docs/bags, copied into the APK's assets at build time,
+// so the phone app and the web version never drift apart.
+def webAssets = layout.buildDirectory.dir('generated/bagsAssets')
+def copyBagsWeb = tasks.register('copyBagsWeb', Sync) {
+    from(rootProject.file('docs/bags')) {
+        exclude 'sw.js'
+    }
+    into(webAssets.map { it.dir('web') })
+}
+
+android {
+    namespace 'com.abdallah.dailybags'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.abdallah.dailybags'
+        minSdk 24
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+
+    sourceSets {
+        main.assets.srcDir(webAssets)
+    }
+
+    aaptOptions {
+        noCompress 'woff2'
+    }
+
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('RELEASE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('RELEASE_KEY_ALIAS')
+                keyPassword System.getenv('RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (releaseKeystore) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild') { dependsOn copyBagsWeb }

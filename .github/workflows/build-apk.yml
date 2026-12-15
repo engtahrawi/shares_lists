@@ -41,6 +41,19 @@ jobs:
         if: steps.keystore.outputs.signed != 'true'
         run: gradle assembleDebug --no-daemon
 
+      # Without the signing secrets nothing is released, but the debug APKs can still be
+      # downloaded from the run's Artifacts. Each run signs them with a new debug key, so a
+      # newer one only installs after uninstalling the old one (which clears its data).
+      - name: Upload debug APKs
+        if: steps.keystore.outputs.signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            savemind/build/outputs/apk/debug/savemind-debug.apk
+            bags/build/outputs/apk/debug/bags-debug.apk
+
       - name: Build signed release APK
         if: steps.keystore.outputs.signed == 'true'
         env:
@@ -54,6 +67,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk WelcomeAbdallah.apk
           cp savemind/build/outputs/apk/release/savemind-release.apk SaveMind.apk
+          cp bags/build/outputs/apk/release/bags-release.apk DailyBags.apk
 
       - uses: actions/upload-artifact@v4
         if: steps.keystore.outputs.signed == 'true'
@@ -62,14 +76,16 @@ jobs:
           path: |
             WelcomeAbdallah.apk
             SaveMind.apk
+            DailyBags.apk
 
       - name: Publish release
         if: steps.keystore.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Build ${{ github.run_number }} (Welcome Abdallah + SaveMind)
+          name: Build ${{ github.run_number }} (Welcome Abdallah + SaveMind + Daily Bags)
           target_commitish: ${{ github.sha }}
           files: |
             WelcomeAbdallah.apk
             SaveMind.apk
+            DailyBags.apk

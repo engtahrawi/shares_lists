@@ -126,6 +126,9 @@ part of the day, from work files to a repair at home.
 - **Install**: open `https://engtahrawi.github.io/shares_lists/bags/` (once this folder is on the branch that
   GitHub Pages serves) and choose *Add to Home screen* on Android or *Add to Dock* in Safari on the Mac. It then
   opens like an app and works offline.
+- **Android app** (`bags/`): `DailyBags.apk` shows the same interface in a full-screen WebView. Gradle copies
+  `docs/bags` into the APK's assets at build time, so the two never drift apart. Backups are saved and restored
+  through Android's file picker. Build locally with `gradle :bags:assembleDebug`.
 - Plain HTML, CSS and JavaScript, no build step. Logic tests: `node --test tests/bags/core.test.js`.
 
 ## Welcome Abdallah
@@ -142,7 +145,8 @@ A personal Android app for collecting links:
 ## Getting the APKs
 
 Every push runs the **Build APK** GitHub Actions workflow, which builds release APKs signed
-with the permanent key and publishes `WelcomeAbdallah.apk` and `SaveMind.apk` under this repository's **Releases**.
+with the permanent key and publishes `WelcomeAbdallah.apk`, `SaveMind.apk` and `DailyBags.apk` under this repository's
+**Releases**. Without the signing secrets it builds debug APKs and attaches them to the run as the `debug-apks` artifact.
 Because every build uses the same key and a higher version number, new versions install
 directly over the old one and keep your saved links.
 
