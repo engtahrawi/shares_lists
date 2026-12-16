@@ -21,6 +21,8 @@ import java.util.concurrent.Executors;
 final class Analyzer {
 
     static final String ERR_NEEDS_KEY = "needs_key";
+    /** Provider id for analysis by a scheduled task on the user's own Claude plan. */
+    static final String AGENT = "agent";
 
     private static final int JOB_ID = 4242;
     private static final int MAX_ATTEMPTS = 4;
@@ -64,7 +66,9 @@ final class Analyzer {
         // Work is serial on this thread, so any row still "processing" was interrupted.
         db.resetStuckProcessing();
         Prefs prefs = new Prefs(app);
-        String key = prefs.apiKey();
+        applyAgentResults(app, db, prefs);
+        boolean agent = AGENT.equals(prefs.provider());
+        String key = agent ? "" : prefs.apiKey();
         if (key == null) {
             markWaitingForKey(db, prefs.deviceId());
             return;
@@ -109,6 +113,25 @@ final class Analyzer {
         if (!page.image.isEmpty()) v.put("image_url", page.image);
         if (!page.title.isEmpty()) v.put("page_title", page.title);
 
+        if (AGENT.equals(prefs.provider())) {
+            // Analysis by the user's own Claude plan: hand over everything Claude needs through sync.
+            String level = page.level;
+            for (Ref r : refs) {
+                if (Extractor.FULL.equals(r.level)) level = Extractor.FULL;
+                else if (Extractor.PARTIAL.equals(r.level) && Extractor.UNAVAILABLE.equals(level)) level = Extractor.PARTIAL;
+            }
+            if (!refs.isEmpty()) v.put("ref_links", mergeRefStatus(db.getLink(id), refs));
+            String input = "<language_rule>" + languageRule(prefs.briefLanguage()) + "</language_rule>\n" + content;
+            v.put("agent_input", input.length() > 60000 ? input.substring(0, 60000) : input);
+            v.putNull("agent_output");
+            v.put("source_level", level);
+            v.put("status", Db.ST_AGENT_WAIT);
+            v.putNull("error");
+            if (link.isNull("title") && !page.title.isEmpty() && link.optLong("title_locked") == 0) v.put("title", page.title);
+            db.updateLink(id, v);
+            return;
+        }
+
         try {
             ClaudeClient.Analysis a = ClaudeClient.analyze(prefs.provider(), key, model, content,
                     languageRule(prefs.briefLanguage()), collections);
@@ -120,59 +143,8 @@ final class Analyzer {
                 else if (Extractor.PARTIAL.equals(r.level) && Extractor.UNAVAILABLE.equals(level)) level = Extractor.PARTIAL;
             }
 
-            if (link.optLong("title_locked") == 0) {
-                String title = !a.title.isEmpty() ? a.title : !page.title.isEmpty() ? page.title : UrlUtil.domain(url);
-                v.put("title", title);
-            }
-            String summary = a.summary;
-            if (Extractor.UNAVAILABLE.equals(level)) {
-                summary = "The content of this link could not be retrieved, so no summary was generated. "
-                        + "Add context and retry to improve the analysis.";
-            }
-            v.put("summary", summary);
-            v.put("content_type", a.contentType);
-            v.put("topic", a.topic);
-            if (link.optLong("tags_locked") == 0) v.put("tags", a.tags.toString());
-            if (link.optLong("action_locked") == 0) v.put("action_label", a.action);
-            v.put("confidence", a.confidence);
-            v.put("source_level", level);
-            v.put("status", Extractor.FULL.equals(level) ? Db.ST_ANALYZED : Db.ST_PARTIAL);
-            v.put("error", (String) null);
-            v.put("analyzed_at", System.currentTimeMillis());
-            v.put("ai_by", ClaudeClient.providerName(prefs.provider()));
-            v.put("attempts", 0);
-            if (link.optLong("deadline_locked") == 0) {
-                Deadlines.Value d = Deadlines.parse(a.deadline);
-                if (d != null) {
-                    v.put("deadline_at", d.at);
-                    v.put("deadline_has_time", d.hasTime ? 1 : 0);
-                    v.put("deadline_source", "claude");
-                    if (link.isNull("deadline_at") || link.optLong("deadline_at") != d.at) v.put("reminded", 0);
-                } else {
-                    v.putNull("deadline_at");
-                    v.put("deadline_has_time", 0);
-                    v.putNull("deadline_source");
-                }
-            }
-
-            applyPlan(link, a, v);
-            if (link.optLong("countries_locked") == 0) v.put("countries", a.countries.toString());
             if (!refs.isEmpty()) v.put("ref_links", mergeRefStatus(db.getLink(id), refs));
-
-            boolean reviewed = link.optLong("reviewed") == 1;
-            if (a.suggestedCollectionId > 0) {
-                v.put("suggested_collection_id", a.suggestedCollectionId);
-                v.putNull("suggested_new_name");
-                if (!reviewed && prefs.autoFile() && a.confidence >= 0.8 && link.isNull("collection_id")) {
-                    v.put("collection_id", a.suggestedCollectionId);
-                    v.put("reviewed", 1);
-                }
-            } else {
-                v.putNull("suggested_collection_id");
-                v.put("suggested_new_name", a.suggestedNewName);
-            }
-            db.updateLink(id, v);
-            Reminders.schedule(app, db.getLink(id));
+            applyResult(app, db, prefs, link, a, level, page.title, v);
             db.logRun(id, model, ClaudeClient.PROMPT_VERSION, level, "ok", null,
                     a.inputTokens, a.outputTokens, System.currentTimeMillis() - started);
         } catch (ClaudeClient.ClaudeException e) {
@@ -197,6 +169,93 @@ final class Analyzer {
             db.logRun(id, model, ClaudeClient.PROMPT_VERSION, page.level, "error", e.code, 0, 0,
                     System.currentTimeMillis() - started);
         }
+    }
+
+    /** Applies answers that the scheduled Claude task wrote for links saved on this device. */
+    private static void applyAgentResults(Context app, Db db, Prefs prefs) {
+        String me = prefs.deviceId();
+        JSONArray links = db.allLinks();
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject link = links.optJSONObject(i);
+            if (link == null || !Db.ST_AGENT_DONE.equals(link.optString("status"))) continue;
+            if (!link.isNull("origin") && !me.equals(link.optString("origin"))) continue;
+            long id = link.optLong("id");
+            ContentValues v = new ContentValues();
+            v.putNull("agent_input");
+            v.putNull("agent_output");
+            try {
+                JSONArray collections = db.collectionsForPrompt(id);
+                ClaudeClient.Analysis a = ClaudeClient.parseAnalysis(link.optString("agent_output", ""), collections, "Claude");
+                String level = link.isNull("source_level") ? Extractor.PARTIAL : link.optString("source_level");
+                if (!a.contentSufficient && Extractor.FULL.equals(level)) level = Extractor.PARTIAL;
+                String pageTitle = link.isNull("page_title") ? "" : link.optString("page_title");
+                applyResult(app, db, prefs, link, a, level, pageTitle, v);
+                db.logRun(id, "claude-plan", ClaudeClient.PROMPT_VERSION, level, "ok", null, 0, 0, 0);
+            } catch (ClaudeClient.ClaudeException e) {
+                v.put("status", Db.ST_FAILED);
+                v.put("error", e.getMessage());
+                db.updateLink(id, v);
+            }
+        }
+    }
+
+    /** Stores a validated analysis, unless the user has edited a field. Used for API answers and agent answers. */
+    private static void applyResult(Context app, Db db, Prefs prefs, JSONObject link, ClaudeClient.Analysis a,
+                                    String level, String pageTitle, ContentValues v) {
+        long id = link.optLong("id");
+        String url = link.optString("url");
+        if (link.optLong("title_locked") == 0) {
+            String title = !a.title.isEmpty() ? a.title : !pageTitle.isEmpty() ? pageTitle : UrlUtil.domain(url);
+            v.put("title", title);
+        }
+        String summary = a.summary;
+        if (Extractor.UNAVAILABLE.equals(level)) {
+            summary = "The content of this link could not be retrieved, so no summary was generated. "
+                    + "Add context and retry to improve the analysis.";
+        }
+        v.put("summary", summary);
+        v.put("content_type", a.contentType);
+        v.put("topic", a.topic);
+        if (link.optLong("tags_locked") == 0) v.put("tags", a.tags.toString());
+        if (link.optLong("action_locked") == 0) v.put("action_label", a.action);
+        v.put("confidence", a.confidence);
+        v.put("source_level", level);
+        v.put("status", Extractor.FULL.equals(level) ? Db.ST_ANALYZED : Db.ST_PARTIAL);
+        v.put("error", (String) null);
+        v.put("analyzed_at", System.currentTimeMillis());
+        v.put("ai_by", ClaudeClient.providerName(prefs.provider()));
+        v.put("attempts", 0);
+        if (link.optLong("deadline_locked") == 0) {
+            Deadlines.Value d = Deadlines.parse(a.deadline);
+            if (d != null) {
+                v.put("deadline_at", d.at);
+                v.put("deadline_has_time", d.hasTime ? 1 : 0);
+                v.put("deadline_source", "claude");
+                if (link.isNull("deadline_at") || link.optLong("deadline_at") != d.at) v.put("reminded", 0);
+            } else {
+                v.putNull("deadline_at");
+                v.put("deadline_has_time", 0);
+                v.putNull("deadline_source");
+            }
+        }
+
+        applyPlan(link, a, v);
+        if (link.optLong("countries_locked") == 0) v.put("countries", a.countries.toString());
+
+        boolean reviewed = link.optLong("reviewed") == 1;
+        if (a.suggestedCollectionId > 0) {
+            v.put("suggested_collection_id", a.suggestedCollectionId);
+            v.putNull("suggested_new_name");
+            if (!reviewed && prefs.autoFile() && a.confidence >= 0.8 && link.isNull("collection_id")) {
+                v.put("collection_id", a.suggestedCollectionId);
+                v.put("reviewed", 1);
+            }
+        } else {
+            v.putNull("suggested_collection_id");
+            v.put("suggested_new_name", a.suggestedNewName);
+        }
+        db.updateLink(id, v);
+        Reminders.schedule(app, db.getLink(id));
     }
 
     /** Work estimate and steps from the analysis, unless the user has edited them. Done ticks are kept. */

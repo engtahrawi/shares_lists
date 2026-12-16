@@ -8,3 +8,4 @@ local.properties
 desktop/node_modules/
 desktop/web/
 desktop/dist/
+agent/work/

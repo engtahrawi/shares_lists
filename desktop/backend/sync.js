@@ -98,6 +98,20 @@ class Sync {
     this.hooks.changed();
   }
 
+  /** Makes a new key for the scheduled Claude task (replacing any earlier one); returns { ok, key } or { ok: false, error }. */
+  async createAgentKey() {
+    try {
+      const t = await this.token();
+      if (!t) return { ok: false, error: 'Sign in to your SaveMind account first.' };
+      const r = await this.call('POST', '/rest/v1/rpc/create_agent_token', {}, t);
+      if (r.code === 404) return { ok: false, error: 'The server is not set up for this yet: run supabase/agent.sql in Supabase.' };
+      if (r.code !== 200) return { ok: false, error: 'The server answered HTTP ' + r.code + '.' };
+      return { ok: true, key: JSON.parse(r.body) };
+    } catch (e) {
+      return { ok: false, error: 'Could not reach the sync server. Check your internet connection.' };
+    }
+  }
+
   async token() {
     const s = this.store.session();
     if (!s) return null;

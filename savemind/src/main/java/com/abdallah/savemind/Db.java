@@ -23,6 +23,9 @@ final class Db extends SQLiteOpenHelper {
     static final String ST_ANALYZED = "analyzed";
     static final String ST_PARTIAL = "partial";
     static final String ST_FAILED = "failed";
+    /** Waiting for the scheduled Claude task, and answered by it (applied by the device that saved it). */
+    static final String ST_AGENT_WAIT = "agent_wait";
+    static final String ST_AGENT_DONE = "agent_done";
 
     static final int COLLECTION_COLORS = 7;
 
@@ -35,7 +38,7 @@ final class Db extends SQLiteOpenHelper {
             "tags_locked", "action_locked", "page_title", "deadline_at", "deadline_has_time",
             "deadline_source", "deadline_locked", "remind_days", "reminded", "effort_days",
             "effort_locked", "steps", "steps_locked", "uid", "origin", "dirty", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output"
     };
 
     /** Link fields shared with other devices (plus "collection" and "suggested_collection" uids). */
@@ -46,7 +49,7 @@ final class Db extends SQLiteOpenHelper {
             "site_name", "image_url", "analyzed_at", "title_locked", "tags_locked", "action_locked",
             "deadline_at", "deadline_has_time", "deadline_source", "deadline_locked", "remind_days",
             "effort_days", "effort_locked", "steps", "steps_locked", "origin", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output"
     };
 
     /** Columns that never come from a backup file or another device as-is. */
@@ -63,7 +66,7 @@ final class Db extends SQLiteOpenHelper {
     private final Context app;
 
     private Db(Context context) {
-        super(context, "savemind.db", null, 10);
+        super(context, "savemind.db", null, 11);
         app = context;
     }
 
@@ -127,6 +130,7 @@ final class Db extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE links ADD COLUMN completed_at INTEGER");
         db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
         db.execSQL("ALTER TABLE links ADD COLUMN ai_by TEXT");
+        addAgentColumns(db);
         db.execSQL("CREATE INDEX idx_links_norm ON links(normalized_url)");
         db.execSQL("CREATE INDEX idx_links_status ON links(status)");
         db.execSQL("CREATE TABLE analysis_runs ("
@@ -153,13 +157,20 @@ final class Db extends SQLiteOpenHelper {
         if (oldVersion < 8) db.execSQL("ALTER TABLE links ADD COLUMN completed_at INTEGER");
         if (oldVersion < 9) db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
         if (oldVersion < 10) db.execSQL("ALTER TABLE links ADD COLUMN ai_by TEXT");
-        if (oldVersion < 10) {
+        if (oldVersion < 11) addAgentColumns(db);
+        if (oldVersion < 11) {
             // Fields added since (such as progress) may have been skipped by an older version of
             // the app when it downloaded them. Download everything once more and let the server's
             // copy of unchanged links replace the local one.
             db.execSQL("UPDATE links SET updated_at = updated_at - 1 WHERE dirty = 0");
             new Prefs(app).setLastSeq(0);
         }
+    }
+
+    /** Version 11: the input handed to the scheduled Claude task and the answer it wrote back. */
+    private static void addAgentColumns(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE links ADD COLUMN agent_input TEXT");
+        db.execSQL("ALTER TABLE links ADD COLUMN agent_output TEXT");
     }
 
     /** Version 6: the user's own note on where they are with an opportunity, and when it was written. */
@@ -418,6 +429,19 @@ final class Db extends SQLiteOpenHelper {
     }
 
     /** Re-queues links that were waiting for an API key or failed because of the key. */
+    /** Links handed to the scheduled Claude task but not answered yet, back to the local queue. */
+    void requeueAgentWaiting() {
+        ContentValues v = new ContentValues();
+        v.put("status", ST_QUEUED);
+        v.put("next_attempt_at", 0);
+        v.putNull("agent_input");
+        v.put("updated_at", System.currentTimeMillis());
+        v.put("dirty", 1);
+        getWritableDatabase().update("links", v, "status = ? AND (origin IS NULL OR origin = ?)",
+                new String[]{ST_AGENT_WAIT, new Prefs(app).deviceId()});
+        ChangeBus.post();
+    }
+
     void requeueKeyFailures() {
         ContentValues v = new ContentValues();
         v.put("status", ST_QUEUED);

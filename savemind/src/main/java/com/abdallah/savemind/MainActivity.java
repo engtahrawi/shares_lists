@@ -748,6 +748,7 @@ public class MainActivity extends Activity {
                 if (!lang.equals("auto") && !lang.equals("en") && !lang.equals("ar")) lang = "auto";
                 p.save(name, model, lang, o.optBoolean("autoFile", p.autoFile()));
                 if (o.optBoolean("onboarded", false)) p.setOnboarded();
+                if (switched && !Analyzer.AGENT.equals(p.provider())) db().requeueAgentWaiting();
                 if (switched && p.hasApiKey()) {
                     db().requeueKeyFailures();
                     Analyzer.kick(MainActivity.this);
@@ -836,6 +837,16 @@ public class MainActivity extends Activity {
                     Sync.Result r = create ? Sync.signUp(MainActivity.this, email, password)
                             : Sync.signIn(MainActivity.this, email, password);
                     callback(callbackId, r.toJson());
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void createAgentKey(final int callbackId) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    callback(callbackId, Sync.createAgentKey(MainActivity.this));
                 }
             }).start();
         }

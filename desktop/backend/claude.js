@@ -18,7 +18,7 @@ const ACTIONS = ['Read Later', 'Watch Later', 'Listen Later', 'Try Tool', 'Apply
 const PROVIDERS = ['claude', 'gemini', 'deepseek', 'grok'];
 const NAMES = { claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok' };
 const DEFAULT_MODELS = { claude: 'claude-opus-5-5', gemini: 'gemini-2.5-flash', deepseek: 'deepseek-chat', grok: 'grok-4' };
-const isProvider = (p) => PROVIDERS.includes(p);
+const isProvider = (p) => PROVIDERS.includes(p) || p === 'agent';
 const providerName = (p) => NAMES[p] || 'Claude';
 const defaultModel = (p) => DEFAULT_MODELS[p] || DEFAULT_MODELS.claude;
 
@@ -350,4 +350,4 @@ async function listModels(provider, apiKey) {
 }
 
 module.exports = { analyze, testKey, listModels, ClaudeError, PROMPT_VERSION, CONTENT_TYPES, ACTIONS, parse, parseOther,
-  request, otherRequest, validCountries, PROVIDERS, isProvider, providerName, defaultModel, stripFences };
+  parseAnalysis, request, otherRequest, validCountries, PROVIDERS, isProvider, providerName, defaultModel, stripFences };

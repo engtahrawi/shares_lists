@@ -10,6 +10,7 @@ function start(anonKey) {
   const refresh = new Map(); // refresh token -> user id
   const items = new Map(); // id -> row
   let seq = 0;
+  const agentKeys = new Map(); // key -> user id
 
   function session(userId, email) {
     const access = crypto.randomUUID();
@@ -44,6 +45,22 @@ function start(anonKey) {
         return send(200, session(uid, null));
       }
       if (url.pathname === '/auth/v1/logout') return send(204, {});
+      // Agent functions (supabase/agent.sql): authorized by the x-agent-token header, not a user token.
+      if (url.pathname === '/rest/v1/rpc/agent_pending' || url.pathname === '/rest/v1/rpc/agent_submit') {
+        const owner = agentKeys.get(req.headers['x-agent-token'] || '');
+        if (!owner) return send(401, { code: '28000', message: 'invalid agent key' });
+        if (url.pathname.endsWith('agent_pending')) {
+          const rows = [...items.values()].filter((r) => r.user_id === owner && r.kind === 'link' && !r.deleted && r.data.status === 'agent_wait' && r.data.agent_input)
+            .sort((a, b) => a.updated_at - b.updated_at).slice(0, 20).map((r) => ({ id: r.id, input: r.data.agent_input }));
+          return send(200, rows);
+        }
+        const r = items.get(json.item_id);
+        if (!r || r.user_id !== owner || r.data.status !== 'agent_wait') return send(200, false);
+        r.data = Object.assign({}, r.data, { agent_output: json.analysis, status: 'agent_done' });
+        r.updated_at = Math.max(r.updated_at + 1, Date.now());
+        r.seq = ++seq;
+        return send(200, true);
+      }
       const bearer = (req.headers.authorization || '').replace('Bearer ', '');
       const userId = tokens.get(bearer);
       if (!userId) return send(401, { message: 'JWT expired' });
@@ -55,6 +72,12 @@ function start(anonKey) {
           items.set(it.id, { id: it.id, user_id: userId, kind: it.kind, data: it.data, deleted: !!it.deleted, updated_at: it.updated_at, seq: ++seq });
         }
         return send(200, json.items.length);
+      }
+      if (url.pathname === '/rest/v1/rpc/create_agent_token' && req.method === 'POST') {
+        for (const [k, v] of agentKeys) if (v === userId) agentKeys.delete(k);
+        const key = 'smk_' + crypto.randomBytes(24).toString('hex');
+        agentKeys.set(key, userId);
+        return send(200, key);
       }
       if (url.pathname === '/rest/v1/items' && req.method === 'GET') {
         const gt = Number((url.searchParams.get('seq') || 'gt.0').slice(3));

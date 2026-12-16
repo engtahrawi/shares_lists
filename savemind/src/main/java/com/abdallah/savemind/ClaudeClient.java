@@ -37,9 +37,11 @@ final class ClaudeClient {
     // ----------------------------------------------------------------- providers
 
     static final String[] PROVIDERS = {"claude", "gemini", "deepseek", "grok"};
+    /** Every analysis mode: the API providers plus "agent", the scheduled task on the user's Claude plan. */
+    static final String[] MODES = {"claude", "gemini", "deepseek", "grok", "agent"};
 
     static boolean isProvider(String p) {
-        for (String x : PROVIDERS) if (x.equals(p)) return true;
+        for (String x : MODES) if (x.equals(p)) return true;
         return false;
     }
 

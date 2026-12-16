@@ -7,7 +7,7 @@ const METHODS = ['getState', 'getStats', 'appVersion', 'validateUrl', 'checkDupl
   'setCountries', 'addRefLink', 'removeRefLink', 'reanalyzeMissingCountries',
   'moveLink', 'deleteLink', 'retry', 'createCollection', 'renameCollection', 'deleteCollection', 'openUrl',
   'shareLink', 'copyText', 'readClipboard', 'saveSettings', 'setApiKey', 'testApiKey', 'exportData', 'importData',
-  'deleteAllData', 'signIn', 'signOut', 'syncNow', 'toast'];
+  'deleteAllData', 'createAgentKey', 'signIn', 'signOut', 'syncNow', 'toast'];
 
 const api = {};
 for (const m of METHODS) api[m] = (...args) => ipcRenderer.sendSync('sm', m, args);

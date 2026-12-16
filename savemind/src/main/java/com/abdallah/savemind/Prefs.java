@@ -97,6 +97,7 @@ final class Prefs {
     }
 
     boolean hasApiKeyFor(String p) {
+        if (Analyzer.AGENT.equals(p)) return true; // the key lives with the scheduled task, not here
         return sp.contains("apiKeyEnc" + suffix(p));
     }
 

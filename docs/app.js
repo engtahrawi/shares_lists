@@ -28,7 +28,13 @@
       how: '1. Open console.x.ai and sign in.<br>2. Add credit to your team.<br>3. Create an API key and paste it here.',
       cost: 'Usage is billed to your xAI account.' }
   ];
-  function providerInfo(id) { return PROVIDERS.filter(function (p) { return p.id === id; })[0] || PROVIDERS[0]; }
+  /** Analysis by a scheduled task on the user's own Claude plan, instead of an API key. */
+  var AGENT_MODE = { id: 'agent', name: 'My Claude plan', by: 'Anthropic', site: 'claude.ai', keyUrl: 'https://github.com/engtahrawi/shares_lists/blob/claude/zealous-dijkstra-4lv3i6/agent/README.md', ph: '',
+    how: '', cost: 'No API key. A scheduled Claude task on your own plan analyzes waiting links about once an hour, within your plan\'s usage limits.' };
+  var AGENT_WAIT_TEXT = 'Saved and read. Your scheduled Claude task analyzes it within the hour; the brief appears here by itself.';
+  function isAgentWait(l) { return l.status === 'agent_wait' || l.status === 'agent_done'; }
+  var agentKeyShown = '';
+  function providerInfo(id) { return id === 'agent' ? AGENT_MODE : PROVIDERS.filter(function (p) { return p.id === id; })[0] || PROVIDERS[0]; }
   /** The AI service in use now, and the one that analyzed a given link. */
   function AI() { return (S.settings && S.settings.providerName) || 'Claude'; }
   function aiOf(l) { return (l && l.ai_by) || 'Claude'; }
@@ -1175,6 +1181,7 @@
 
   function levelChip(l) {
     if (l.status === 'processing') return '<span class="chip proc">Processing</span>';
+    if (isAgentWait(l)) return '<span class="chip proc">Waiting for Claude</span>';
     if (l.status === 'queued') {
       if (l.error === 'needs_key') return '<span class="chip proc">Waiting for ' + AI() + '</span>';
       return '<span class="chip proc">' + (l.attempts ? 'Retrying soon' : 'Queued') + '</span>';
@@ -1476,9 +1483,11 @@
     var src = esc(domainOf(l.url)) + (l.source_app && l.source_app !== 'SaveMind' ? ' · via ' + esc(l.source_app) : '');
     var h = '<div class="card" style="gap:10px"><div class="row between"><span class="src">' + src + '</span>' + levelChip(l) + '</div>';
 
-    if (l.status === 'queued' || l.status === 'processing') {
+    if (l.status === 'queued' || l.status === 'processing' || isAgentWait(l)) {
       h += '<button class="t" style="background:none;border:0;padding:0;text-align:start" data-act="open" data-id="' + l.id + '" dir="auto">' + esc(l.title || shortUrl(l.url)) + '</button>';
-      if (l.error === 'needs_key') {
+      if (isAgentWait(l)) {
+        h += '<p class="s">' + AGENT_WAIT_TEXT + '</p>';
+      } else if (l.error === 'needs_key') {
         h += '<p class="s">Saved. Analysis starts once a ' + AI() + ' API key is added in Settings.</p>';
       } else if (l.status === 'queued' && l.error) {
         h += '<p class="s">' + esc(l.error) + '</p>';
@@ -1641,9 +1650,11 @@
       h += '<button class="btn completebtn" data-act="complete" data-id="' + l.id + '">✓ Mark as completed</button>';
     }
 
-    if (l.status === 'queued' || l.status === 'processing') {
+    if (l.status === 'queued' || l.status === 'processing' || isAgentWait(l)) {
       h += '<div class="card"><span class="lbl">Brief by ' + aiOf(l) + '</span>';
-      if (l.error === 'needs_key') {
+      if (isAgentWait(l)) {
+        h += '<p class="s">' + AGENT_WAIT_TEXT + '</p>';
+      } else if (l.error === 'needs_key') {
         h += '<p class="s">Waiting for a ' + AI() + ' API key. Add one in Settings and analysis starts automatically.</p>'
           + '<button class="btn sec" data-act="settings">Open Settings</button>';
       } else if (l.status === 'queued' && l.error) {
@@ -1802,7 +1813,7 @@
       if (f.indexOf('src:') === 0 && siteOf(l) !== f.slice(4)) return false;
       if (f === 'st:analyzed' && l.status !== 'analyzed') return false;
       if (f === 'st:partial' && l.status !== 'partial') return false;
-      if (f === 'st:pending' && l.status !== 'queued' && l.status !== 'processing') return false;
+      if (f === 'st:pending' && l.status !== 'queued' && l.status !== 'processing' && !isAgentWait(l)) return false;
       if (f === 'st:failed' && l.status !== 'failed') return false;
       if (!terms.length) return true;
       var col = collectionById(l.collection_id);
@@ -1846,10 +1857,28 @@
 
     var pv = providerInfo(st.provider || 'claude');
     h += '<h3 class="h2">AI service</h3><div class="group"><div class="item"><span class="lbl">Analyze links with</span><div class="seg wrap">'
-      + PROVIDERS.map(function (p) {
+      + PROVIDERS.concat([AGENT_MODE]).map(function (p) {
         var keyed = st.keys && st.keys[p.id];
         return '<button class="' + (pv.id === p.id ? 'on' : '') + '" data-act="provider" data-v="' + p.id + '">' + esc(p.name) + (keyed && pv.id !== p.id ? ' ✓' : '') + '</button>';
       }).join('') + '</div><span class="src">' + esc(pv.name) + ' by ' + esc(pv.by) + '. ' + esc(pv.cost) + ' Keys are kept separately for each service, so you can switch back at any time.</span></div>';
+    if (pv.id === 'agent') {
+      var waiting = S.links.filter(function (l) { return l.status === 'agent_wait'; }).length;
+      h += '<div class="item"><div class="row between"><span class="lbl">Agent key</span>'
+        + (waiting ? '<span class="src">' + waiting + ' link' + (waiting === 1 ? '' : 's') + ' waiting</span>' : '<span class="ok">Nothing waiting</span>') + '</div>'
+        + '<span class="s">Your scheduled Claude task uses this key to read links waiting for analysis and write their briefs. It can see nothing else. '
+        + 'Creating a new key replaces the old one.</span>';
+      if (!(S.account || {}).signedIn) {
+        h += '<p class="bad">Sign in to your SaveMind account above first: the task reaches your links through sync.</p>';
+      } else if (agentKeyShown) {
+        h += '<div class="keybox" dir="ltr">' + esc(agentKeyShown) + '</div>'
+          + '<div class="row"><button class="btn pri flex1" data-act="copyAgentKey">Copy key</button><button class="btn sec flex1" data-act="agentKey">New key</button></div>'
+          + '<p class="src">Shown once. Save it in your Claude Code cloud environment as a network secret for ' + esc('cxnyhdphmfzsylnwadxp.supabase.co') + ', header x-agent-token, no prefix.</p>';
+      } else {
+        h += '<button class="btn pri" data-act="agentKey">Create agent key</button>';
+      }
+      h += '<span id="keyResult" class="src"></span>'
+        + '<button class="link" style="text-align:start" data-act="getKey">How to set up the scheduled task ↗</button></div>';
+    } else {
     h += '<div class="item">';
     h += '<div class="row between"><span class="lbl">' + esc(pv.name) + ' API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
     if (st.hasKey) h += '<span class="src">Saved key ' + esc(st.keyHint) + ', encrypted on this ' + deviceWord() + '. It is never synced.</span>';
@@ -1858,8 +1887,11 @@
       + (st.hasKey ? '<button class="btn sec flex1" data-act="testKey">Test</button><button class="btn danger" data-act="removeKey">Remove</button>' : '') + '</div>';
     h += '<span id="keyResult" class="src"></span>';
     h += '<button class="link" style="text-align:start" data-act="getKey">Get a key at ' + esc(pv.site) + ' ↗</button></div>';
+    }
 
-    if (pv.id === 'claude') {
+    if (pv.id === 'agent') {
+      // No model to choose: the scheduled task runs on the model of your Claude plan.
+    } else if (pv.id === 'claude') {
       h += '<div class="item"><span class="lbl">Model</span>' + MODELS.map(function (m) {
         return '<button class="radio' + (st.model === m.id ? ' on' : '') + '" data-model="' + m.id + '"><span class="ring"></span><span class="col"><span class="t">' + esc(m.name)
           + '</span><span class="s">' + esc(m.desc) + ' $' + m.price[0] + ' / $' + m.price[1] + ' per million input/output tokens.</span></span></button>';
@@ -1892,7 +1924,9 @@
       + 'Your links, notes and collections are stored on this ' + deviceWord()
       + ((S.account || {}).signedIn ? ' and in your SaveMind sync account (Supabase), where only you can read them. ' : '. ')
       + 'To analyze a link, SaveMind fetches the public page directly from your ' + deviceWord() + ', '
-      + 'then sends the extracted text, page details, any text you shared or wrote, and your collection names to the ' + esc(pv.name) + ' API (' + esc(pv.by) + ') using your key. '
+      + (pv.id === 'agent'
+        ? 'then stores the extracted text, page details, any text you shared or wrote, and your collection names with the link in your sync account, where your scheduled Claude task reads them. '
+        : 'then sends the extracted text, page details, any text you shared or wrote, and your collection names to the ' + esc(pv.name) + ' API (' + esc(pv.by) + ') using your key. ')
       + 'Nothing is sent anywhere else. Pages behind a login cannot be read, and summaries say when information was limited.</p></div>'
       + '<div class="item"><div class="row"><button class="btn sec flex1" data-act="export">Export backup</button><button class="btn sec flex1" data-act="import">Import backup</button></div></div>'
       + '<div class="item"><button class="btn danger" data-act="deleteAll">Delete all data</button></div></div>';
@@ -2338,11 +2372,26 @@
         render(true);
         break;
       }
+      case 'agentKey': {
+        var out = document.getElementById('keyResult');
+        if (out) { out.className = 'src'; out.textContent = 'Creating…'; }
+        var cid = callbackSeq++;
+        callbacks[cid] = function (raw) {
+          var r = {};
+          try { r = JSON.parse(raw); } catch (e) { r = { ok: false, error: 'Unexpected answer.' }; }
+          if (r.ok) { agentKeyShown = r.key; render(false); toast('Agent key created'); }
+          else { var o = document.getElementById('keyResult'); if (o) { o.className = 'bad'; o.textContent = r.error || 'Could not create the key.'; } }
+        };
+        SM.createAgentKey(cid);
+        break;
+      }
+      case 'copyAgentKey': SM.copyText(agentKeyShown); break;
       case 'provider': {
         saveSettings({ provider: el.getAttribute('data-v') });
         load();
         render(false);
-        toast(S.settings.hasKey ? 'Links are now analyzed with ' + AI() : 'Add your ' + AI() + ' API key to start');
+        toast(S.settings.provider === 'agent' ? 'New links now wait for your scheduled Claude task'
+          : S.settings.hasKey ? 'Links are now analyzed with ' + AI() : 'Add your ' + AI() + ' API key to start');
         break;
       }
       case 'wSaveKey': {

@@ -317,6 +317,70 @@ function device(url) {
     assert.strictEqual(d.store.hasApiKeyFor('gemini'), false);
   });
 
+  await test('My Claude plan: hand-off, scheduled agent scripts and apply', async () => {
+    const { Analyzer } = require('../backend/analyzer');
+    const run = (script, env) => new Promise((resolve, reject) => require('child_process').execFile('node', [path.join(__dirname, '..', '..', 'agent', script)], { env, timeout: 20000 },
+      (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(String(stdout)))));
+    const extractorMod = require('../backend/extractor');
+    const realExtract = extractorMod.extract;
+    extractorMod.extract = async (url) => ({ level: 'FULL', title: 'Erasmus+ call 2027', description: 'Mobility call', text: 'Apply by 15 January 2027. Projects in Germany.',
+      siteName: 'Erasmus', image: '', finalUrl: url, note: '', ogType: '', author: '', published: '', contentType: 'text/html' });
+    try {
+      const M = device(srv.url);
+      await M.sync.signIn('agent@example.com', 'secret123', true);
+      const key = await M.sync.createAgentKey();
+      assert.strictEqual(key.ok, true);
+      assert.ok(/^smk_/.test(key.key));
+      M.store.setProvider('agent');
+      assert.strictEqual(M.store.hasApiKey(), true);
+      const id = M.store.insertLink('https://erasmus.example/call', '', 'SaveMind', null);
+      const an = new Analyzer(M.store, () => {});
+      await an.drain();
+      let l = M.store.getLink(id);
+      assert.strictEqual(l.status, 'agent_wait');
+      assert.ok(l.agent_input.includes('<language_rule>') && l.agent_input.includes('15 January 2027'));
+      await M.sync.syncNow();
+
+      // The scheduled task: fetch, "analyze", submit.
+      const env = Object.assign({}, process.env, { SAVEMIND_SUPABASE_URL: srv.url, SAVEMIND_ANON_KEY: ANON, SAVEMIND_AGENT_KEY: key.key });
+      const out = await run('pending.mjs', env);
+      assert.ok(/1 link/.test(out), out);
+      const work = path.join(__dirname, '..', '..', 'agent', 'work');
+      const pending = JSON.parse(fs.readFileSync(path.join(work, 'pending.json'), 'utf8'));
+      assert.ok(pending.instructions.length > 1000 && pending.items[0].input.includes('Erasmus'));
+      fs.writeFileSync(path.join(work, 'answers.json'), JSON.stringify([{ id: pending.items[0].id, analysis: {
+        title: 'Erasmus+ mobility call 2027', summary: 'Funding for mobility projects.', content_type: 'opportunity', topic: 'Mobility', tags: ['erasmus'],
+        suggested_existing_collection_id: 0, suggested_new_collection_name: 'Grants', recommended_action: 'Apply', confidence: 0.8, content_sufficient: true,
+        deadline: '2027-01-15', effort_days: 4, countries: ['DE'], prep_steps: ['Find partners'] } }]));
+      await run('submit.mjs', env);
+      // A wrong key is refused.
+      let refused = false;
+      try { await run('pending.mjs', Object.assign({}, env, { SAVEMIND_AGENT_KEY: 'smk_wrong' })); } catch (e) { refused = /invalid agent key|missing or wrong/.test(e.stderr); }
+      assert.ok(refused);
+      fs.rmSync(work, { recursive: true, force: true });
+
+      await M.sync.syncNow();
+      assert.strictEqual(M.store.getLink(id).status, 'agent_done');
+      await an.drain();
+      l = M.store.getLink(id);
+      assert.strictEqual(l.status, 'analyzed');
+      assert.strictEqual(l.title, 'Erasmus+ mobility call 2027');
+      assert.deepStrictEqual(l.countries, ['DE']);
+      assert.strictEqual(l.agent_input, null);
+      assert.strictEqual(l.ai_by, 'Claude');
+      assert.ok(l.deadline_at > 0);
+      // Switching back to an API provider returns anything still waiting to the local queue.
+      const id2 = M.store.insertLink('https://erasmus.example/other', '', 'SaveMind', null);
+      await an.drain();
+      assert.strictEqual(M.store.getLink(id2).status, 'agent_wait');
+      M.store.setProvider('claude');
+      M.store.requeueAgentWaiting();
+      assert.strictEqual(M.store.getLink(id2).status, 'queued');
+    } finally {
+      extractorMod.extract = realExtract;
+    }
+  });
+
   srv.server.close();
   console.log(failures ? '\n' + failures + ' FAILED' : '\nall passed');
   process.exit(failures ? 1 : 0);

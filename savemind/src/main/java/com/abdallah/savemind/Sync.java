@@ -192,6 +192,27 @@ final class Sync {
         return msg.isEmpty() ? "Sign-in failed (HTTP " + r.code + ")." : msg;
     }
 
+    /**
+     * Makes a new key for the scheduled Claude task (replacing any earlier one) and returns it once:
+     * {"ok":true,"key":"..."} or {"ok":false,"error":"..."}. Needs supabase/agent.sql on the server.
+     */
+    static String createAgentKey(Context context) {
+        Prefs prefs = new Prefs(context);
+        try {
+            String t = token(prefs);
+            if (t == null) return "{\"ok\":false,\"error\":\"Sign in to your SaveMind account first.\"}";
+            Http r = call("POST", "/rest/v1/rpc/create_agent_token", "{}", t);
+            if (r.code == 404) return "{\"ok\":false,\"error\":\"The server is not set up for this yet: run supabase/agent.sql in Supabase.\"}";
+            if (r.code != 200) return new JSONObject().put("ok", false).put("error", "The server answered HTTP " + r.code + ".").toString();
+            String key = r.body.trim().replaceAll("^\"|\"$", "");
+            return new JSONObject().put("ok", true).put("key", key).toString();
+        } catch (IOException e) {
+            return "{\"ok\":false,\"error\":\"Could not reach the sync server. Check your internet connection.\"}";
+        } catch (JSONException e) {
+            return "{\"ok\":false,\"error\":\"Unexpected answer from the server.\"}";
+        }
+    }
+
     /** A valid access token, refreshed when it expires within a minute; null when signed out. */
     private static String token(Prefs prefs) throws IOException {
         String access = prefs.accessToken();

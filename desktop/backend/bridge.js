@@ -253,6 +253,7 @@ function createBridge(ctx) {
       if (!['auto', 'en', 'ar'].includes(lang)) lang = 'auto';
       store.saveSettings(name, model, lang, o.autoFile != null ? !!o.autoFile : store.autoFile());
       if (o.onboarded) { store.prefs.onboarded = true; store.save(); }
+      if (switched && store.provider() !== 'agent') store.requeueAgentWaiting();
       if (switched && store.hasApiKey()) { store.requeueKeyFailures(); analyzer.kick(); }
       store.changed();
     },
@@ -299,6 +300,10 @@ function createBridge(ctx) {
     signIn(email, password, create, callbackId) {
       sync.signIn(String(email || ''), String(password || ''), !!create)
         .then((r) => platform.callback(callbackId, JSON.stringify(Object.assign({ needsConfirm: false }, r))));
+    },
+
+    createAgentKey(callbackId) {
+      sync.createAgentKey().then((r) => platform.callback(callbackId, JSON.stringify(r)));
     },
 
     signOut() { sync.signOut(); },

@@ -31,7 +31,9 @@ class Analyzer {
   async drain() {
     const s = this.store;
     s.resetStuckProcessing();
-    const key = s.apiKey();
+    this.applyAgentResults();
+    const agent = s.provider() === 'agent';
+    const key = agent ? 'agent' : s.apiKey();
     if (!key) {
       for (const l of s.data.links) {
         if (l.status === 'queued' && s.mine(l) && l.error !== ERR_NEEDS_KEY) s.updateLink(l.id, { error: ERR_NEEDS_KEY });
@@ -46,6 +48,82 @@ class Analyzer {
     const next = s.nextQueuedAttemptAt();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (next > 0) this.retryTimer = setTimeout(() => this.kick(), Math.max(1000, next - Date.now()));
+  }
+
+  /** Stores a validated analysis, unless the user has edited a field. Used for API and agent answers. */
+  applyResult(link, a, level, pageTitle, v) {
+    const s = this.store;
+    const id = link.id;
+    if (!link.title_locked) v.title = a.title || pageTitle || urlutil.domain(link.url);
+    v.summary = level === 'UNAVAILABLE'
+      ? 'The content of this link could not be retrieved, so no summary was generated. Add context and retry to improve the analysis.'
+      : a.summary;
+    v.content_type = a.contentType;
+    v.topic = a.topic;
+    if (!link.tags_locked) v.tags = a.tags;
+    if (!link.action_locked) v.action_label = a.action;
+    v.confidence = a.confidence;
+    v.source_level = level;
+    v.status = level === 'FULL' ? 'analyzed' : 'partial';
+    v.error = null;
+    v.analyzed_at = Date.now();
+    v.ai_by = claude.providerName(s.provider());
+    v.attempts = 0;
+    if (!link.deadline_locked) {
+      const d = parseDeadline(a.deadline);
+      if (d) {
+        v.deadline_at = d.at;
+        v.deadline_has_time = d.hasTime ? 1 : 0;
+        v.deadline_source = 'claude';
+        if (link.deadline_at !== d.at) v.reminded = 0;
+      } else {
+        v.deadline_at = null;
+        v.deadline_has_time = 0;
+        v.deadline_source = null;
+      }
+    }
+    if (!link.effort_locked) v.effort_days = a.effortDays > 0 ? a.effortDays : null;
+    if (!link.steps_locked) {
+      const old = link.steps || [];
+      v.steps = a.steps.map((t) => {
+        const prev = old.find((o) => String(o.t).toLowerCase() === t.toLowerCase());
+        return { t, d: prev ? prev.d : 0 };
+      });
+    }
+    if (!link.countries_locked) v.countries = a.countries;
+    if (a.suggestedCollectionId > 0) {
+      v.suggested_collection_id = a.suggestedCollectionId;
+      v.suggested_new_name = null;
+      if (!link.reviewed && s.autoFile() && a.confidence >= 0.8 && link.collection_id == null) {
+        v.collection_id = a.suggestedCollectionId;
+        v.reviewed = 1;
+      }
+    } else {
+      v.suggested_collection_id = null;
+      v.suggested_new_name = a.suggestedNewName;
+    }
+    s.updateLink(id, v);
+    this.onLinkUpdated(id);
+  }
+
+  /** Applies answers that the scheduled Claude task wrote for links saved on this computer. */
+  applyAgentResults() {
+    const s = this.store;
+    for (const l of s.data.links.slice()) {
+      if (l.status !== 'agent_done' || !s.mine(l)) continue;
+      const link = s.getLink(l.id);
+      const v = { agent_input: null, agent_output: null };
+      try {
+        const out = typeof link.agent_output === 'string' ? link.agent_output : JSON.stringify(link.agent_output || {});
+        const a = claude.parseAnalysis(out, s.collectionsForPrompt(link.id), parseDeadline, 'Claude');
+        let level = link.source_level || 'PARTIAL';
+        if (!a.contentSufficient && level === 'FULL') level = 'PARTIAL';
+        this.applyResult(link, a, level, link.page_title || '', v);
+        s.logRun(link.id, 'claude-plan', claude.PROMPT_VERSION, level, 'ok', null, 0, 0, 0);
+      } catch (e) {
+        s.updateLink(link.id, Object.assign(v, { status: 'failed', error: e.message || 'Analysis failed.' }));
+      }
+    }
   }
 
   async process(key, link) {
@@ -64,6 +142,20 @@ class Analyzer {
     if (page.siteName) v.site_name = page.siteName;
     if (page.image) v.image_url = page.image;
     if (page.title) v.page_title = page.title;
+    if (s.provider() === 'agent') {
+      // Analysis by the user's own Claude plan: hand over everything Claude needs through sync.
+      let level = page.level;
+      for (const r of refs) {
+        if (r.level === 'FULL') level = 'FULL';
+        else if (r.level === 'PARTIAL' && level === 'UNAVAILABLE') level = 'PARTIAL';
+      }
+      if (refs.length) v.ref_links = mergeRefStatus(s.getLink(id), refs);
+      const input = '<language_rule>' + languageRule(s.briefLanguage()) + '</language_rule>\n' + content;
+      Object.assign(v, { agent_input: input.slice(0, 60000), agent_output: null, source_level: level, status: 'agent_wait', error: null });
+      if (!link.title && page.title && !link.title_locked) v.title = page.title;
+      s.updateLink(id, v);
+      return;
+    }
     try {
       const a = await claude.analyze(s.provider(), key, model, content, languageRule(s.briefLanguage()), collections, parseDeadline);
       let level = page.level;
@@ -72,57 +164,8 @@ class Analyzer {
         if (r.level === 'FULL') level = 'FULL';
         else if (r.level === 'PARTIAL' && level === 'UNAVAILABLE') level = 'PARTIAL';
       }
-      if (!link.title_locked) v.title = a.title || page.title || urlutil.domain(url);
-      v.summary = level === 'UNAVAILABLE'
-        ? 'The content of this link could not be retrieved, so no summary was generated. Add context and retry to improve the analysis.'
-        : a.summary;
-      v.content_type = a.contentType;
-      v.topic = a.topic;
-      if (!link.tags_locked) v.tags = a.tags;
-      if (!link.action_locked) v.action_label = a.action;
-      v.confidence = a.confidence;
-      v.source_level = level;
-      v.status = level === 'FULL' ? 'analyzed' : 'partial';
-      v.error = null;
-      v.analyzed_at = Date.now();
-      v.ai_by = claude.providerName(s.provider());
-      v.attempts = 0;
-      if (!link.deadline_locked) {
-        const d = parseDeadline(a.deadline);
-        if (d) {
-          v.deadline_at = d.at;
-          v.deadline_has_time = d.hasTime ? 1 : 0;
-          v.deadline_source = 'claude';
-          if (link.deadline_at !== d.at) v.reminded = 0;
-        } else {
-          v.deadline_at = null;
-          v.deadline_has_time = 0;
-          v.deadline_source = null;
-        }
-      }
-      if (!link.effort_locked) v.effort_days = a.effortDays > 0 ? a.effortDays : null;
-      if (!link.steps_locked) {
-        const old = link.steps || [];
-        v.steps = a.steps.map((t) => {
-          const prev = old.find((o) => String(o.t).toLowerCase() === t.toLowerCase());
-          return { t, d: prev ? prev.d : 0 };
-        });
-      }
-      if (!link.countries_locked) v.countries = a.countries;
       if (refs.length) v.ref_links = mergeRefStatus(s.getLink(id), refs);
-      if (a.suggestedCollectionId > 0) {
-        v.suggested_collection_id = a.suggestedCollectionId;
-        v.suggested_new_name = null;
-        if (!link.reviewed && s.autoFile() && a.confidence >= 0.8 && link.collection_id == null) {
-          v.collection_id = a.suggestedCollectionId;
-          v.reviewed = 1;
-        }
-      } else {
-        v.suggested_collection_id = null;
-        v.suggested_new_name = a.suggestedNewName;
-      }
-      s.updateLink(id, v);
-      this.onLinkUpdated(id);
+      this.applyResult(link, a, level, page.title, v);
       s.logRun(id, model, claude.PROMPT_VERSION, level, 'ok', null, a.inputTokens, a.outputTokens, Date.now() - started);
     } catch (e) {
       const attempts = (link.attempts || 0) + 1;
