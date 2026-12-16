@@ -40,6 +40,13 @@ NODE_USE_ENV_PROXY=1 node agent/add.mjs "https://example.org/call" "optional con
 The link appears in SaveMind on the next sync (source: Claude), the app reads the page, and the
 next scheduled run analyzes it.
 
+## Saving links from any Claude chat (connector)
+
+`supabase/functions/savemind-mcp/index.ts` is a small MCP server. Deploy it as a Supabase Edge
+Function named `savemind-mcp` with JWT verification off, then in Claude add a custom connector with
+the URL `https://cxnyhdphmfzsylnwadxp.supabase.co/functions/v1/savemind-mcp?key=<agent key>`.
+Its one tool, save_link, calls agent_add_link with that key. Keep the URL private.
+
 ## Notes
 
 - `NODE_USE_ENV_PROXY=1` makes Node's fetch use the cloud session's network proxy, which adds the agent key.
