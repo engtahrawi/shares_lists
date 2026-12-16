@@ -64,8 +64,8 @@ function start(anonKey) {
           return send(200, rows);
         }
         const r = items.get(json.item_id);
-        if (!r || r.user_id !== owner || r.data.status !== 'agent_wait') return send(200, false);
-        r.data = Object.assign({}, r.data, { agent_output: json.analysis, status: 'agent_done' });
+        if (!r || r.user_id !== owner || !['agent_wait', 'queued'].includes(r.data.status)) return send(200, false);
+        r.data = Object.assign({}, r.data, { agent_output: json.analysis, status: 'agent_done' }, r.data.source_level ? {} : { source_level: json.analysis.content_sufficient === false ? 'PARTIAL' : 'FULL' });
         r.updated_at = Math.max(r.updated_at + 1, Date.now());
         r.seq = ++seq;
         return send(200, true);

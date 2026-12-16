@@ -380,6 +380,19 @@ function device(url) {
       await an.drain();
       assert.strictEqual(M.store.getLink(chat.id).status, 'agent_wait');
       assert.ok(M.store.getLink(chat.id).agent_input.includes('Seen on LinkedIn'));
+      // A chat that saves a link through the connector analyzes it at once, before any device reads it.
+      const head = { apikey: ANON, 'content-type': 'application/json', 'x-agent-token': key.key };
+      const newId = JSON.parse(await (await fetch(srv.url + '/rest/v1/rpc/agent_add_link', { method: 'POST', headers: head, body: JSON.stringify({ url: 'https://example.org/instant' }) })).text());
+      const sub = await (await fetch(srv.url + '/rest/v1/rpc/agent_submit', { method: 'POST', headers: head, body: JSON.stringify({ item_id: newId, analysis: {
+        title: 'Instant analysis', summary: 'Read in the chat.', content_type: 'opportunity', topic: 'Grants', tags: ['grant'], suggested_existing_collection_id: 0,
+        suggested_new_collection_name: 'Grants', recommended_action: 'Apply', confidence: 0.7, content_sufficient: true, deadline: '', effort_days: 0, countries: ['FR'], prep_steps: [] } }) })).text();
+      assert.strictEqual(sub, 'true');
+      await M.sync.syncNow();
+      await an.drain();
+      const inst = M.store.allLinks().find((x) => x.url === 'https://example.org/instant');
+      assert.strictEqual(inst.status, 'analyzed');
+      assert.strictEqual(inst.title, 'Instant analysis');
+      assert.deepStrictEqual(inst.countries, ['FR']);
       // Switching back to an API provider returns anything still waiting to the local queue.
       const id2 = M.store.insertLink('https://erasmus.example/other', '', 'SaveMind', null);
       await an.drain();

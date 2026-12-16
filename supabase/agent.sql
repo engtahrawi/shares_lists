@@ -73,7 +73,8 @@ begin
 end;
 $$;
 
--- Stores one analysis. Returns false when the link is gone or no longer waiting.
+-- Stores one analysis, for a link waiting for analysis or just saved (a Claude chat can analyze a link it
+-- saved right away). Returns false when the link is gone or already analyzed.
 create or replace function public.agent_submit(item_id text, analysis jsonb) returns boolean
 language plpgsql security definer set search_path = public as $$
 declare
@@ -86,10 +87,13 @@ begin
     raise exception 'analysis must be a JSON object under 20000 characters';
   end if;
   update public.items
-     set data = data || jsonb_build_object('agent_output', analysis, 'status', 'agent_done'),
+     set data = data || jsonb_build_object('agent_output', analysis, 'status', 'agent_done')
+                || case when coalesce(data->>'source_level', '') <> '' then '{}'::jsonb
+                        else jsonb_build_object('source_level',
+                               case when analysis->>'content_sufficient' = 'false' then 'PARTIAL' else 'FULL' end) end,
          updated_at = greatest(updated_at + 1, (extract(epoch from clock_timestamp()) * 1000)::bigint)
    where id = item_id and user_id = u and kind = 'link' and not deleted
-     and data->>'status' = 'agent_wait';
+     and data->>'status' in ('agent_wait', 'queued');
   return found;
 end;
 $$;

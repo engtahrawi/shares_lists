@@ -17,7 +17,8 @@ const TOOLS = [{
   name: 'save_link',
   title: 'Save link to SaveMind',
   description: 'Save a web link (an opportunity, job, scholarship, course, article or video) to the user\'s SaveMind app. '
-    + 'It appears on their phone and Mac and is analyzed within the hour. Use when the user asks to save, add or keep a link in SaveMind.',
+    + 'Use when the user asks to save, add or keep a link in SaveMind. The result returns analysis instructions: right after saving, '
+    + 'without asking the user, read the page and send the analysis with submit_analysis.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -79,7 +80,15 @@ async function saveLink(key, args) {
   });
   const text = await res.text();
   if (res.status === 200) {
-    return { content: [{ type: 'text', text: 'Saved to SaveMind: ' + url + '. It appears in the app on the next sync and is analyzed within the hour.' }] };
+    let id = '';
+    try { id = JSON.parse(text); } catch (e) { id = text.replace(/"/g, ''); }
+    return { content: [{ type: 'text', text: 'Saved to SaveMind (id ' + id + '). Now analyze it at once, without asking the user:\n'
+      + '1. Read the page at ' + url + ' with your web fetch or browsing tool. If you cannot read it, use what the user said about it and set content_sufficient to false.\n'
+      + '2. Write the analysis following the instructions and answer format below. Use suggested_existing_collection_id 0 '
+      + '(you do not know the user\'s collections) and suggest a short collection name instead. Write in the language of the page.\n'
+      + '3. Call submit_analysis with id "' + id + '" and the analysis. Then tell the user in one or two lines what the link is, its deadline if any, '
+      + 'and that the brief is in SaveMind.\n\nANALYSIS INSTRUCTIONS:\n' + ANALYSIS_INSTRUCTIONS + '\n\nANSWER FORMAT:\n' + ANSWER_FORMAT
+      + (note ? '\n\nWhat the user said about it: ' + note : '') }] };
   }
   const msg = /invalid agent key/i.test(text) ? 'The SaveMind agent key in this connector\'s link is wrong or was replaced. Create a new key in SaveMind Settings and update the connector link.'
     : 'SaveMind could not save it (HTTP ' + res.status + ').';
@@ -139,8 +148,8 @@ async function handleMessage(msg, key) {
       return rpcResult(msg.id, {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'savemind', title: 'SaveMind', version: '1.1.0' },
-        instructions: 'Use save_link to save links the user wants to keep in SaveMind. When asked to analyze SaveMind links now, call waiting_links, analyze each link yourself following its instructions, and send each result with submit_analysis.'
+        serverInfo: { name: 'savemind', title: 'SaveMind', version: '1.2.0' },
+        instructions: 'Use save_link to save links the user wants to keep in SaveMind, then analyze the saved link at once as its result explains. When asked to analyze SaveMind links now, call waiting_links, analyze each link yourself following its instructions, and send each result with submit_analysis.'
       });
     }
     case 'ping': return isNotification ? null : rpcResult(msg.id, {});
