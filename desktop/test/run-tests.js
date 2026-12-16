@@ -369,6 +369,17 @@ function device(url) {
       assert.strictEqual(l.agent_input, null);
       assert.strictEqual(l.ai_by, 'Claude');
       assert.ok(l.deadline_at > 0);
+      // A link saved from a Claude session reaches the device and goes to the agent.
+      const addRun = () => new Promise((resolve, reject) => require('child_process').execFile('node', [path.join(__dirname, '..', '..', 'agent', 'add.mjs'), 'https://example.org/from-chat', 'Seen on LinkedIn'], { env, timeout: 20000 },
+        (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(String(stdout)))));
+      assert.ok(/Saved/.test(await addRun()));
+      await M.sync.syncNow();
+      const chat = M.store.allLinks().find((x) => x.url === 'https://example.org/from-chat');
+      assert.ok(chat, 'the link reached the device');
+      assert.strictEqual(chat.source_app, 'Claude');
+      await an.drain();
+      assert.strictEqual(M.store.getLink(chat.id).status, 'agent_wait');
+      assert.ok(M.store.getLink(chat.id).agent_input.includes('Seen on LinkedIn'));
       // Switching back to an API provider returns anything still waiting to the local queue.
       const id2 = M.store.insertLink('https://erasmus.example/other', '', 'SaveMind', null);
       await an.drain();

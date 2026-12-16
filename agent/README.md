@@ -29,6 +29,17 @@ Run the SaveMind analysis agent.
 5. Report how many links were analyzed. Do not change any other file, commit or push.
 ```
 
+## Saving a link from a Claude session
+
+In any Claude Code session on the SaveMind environment (which holds the agent key):
+
+```
+NODE_USE_ENV_PROXY=1 node agent/add.mjs "https://example.org/call" "optional context"
+```
+
+The link appears in SaveMind on the next sync (source: Claude), the app reads the page, and the
+next scheduled run analyzes it.
+
 ## Notes
 
 - `NODE_USE_ENV_PROXY=1` makes Node's fetch use the cloud session's network proxy, which adds the agent key.

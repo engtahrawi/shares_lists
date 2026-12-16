@@ -94,6 +94,30 @@ begin
 end;
 $$;
 
+-- Saves a new link for the key's owner, as if shared from the app. The user's devices pick it up on
+-- their next sync, read the page and hand it to the scheduled task like any other link.
+create or replace function public.agent_add_link(url text, shared_text text default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  u uuid := public.agent_user();
+  new_id text := gen_random_uuid()::text;
+  now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+begin
+  if u is null then
+    raise exception 'invalid agent key' using errcode = '28000';
+  end if;
+  if url is null or url !~* '^https?://[^ ]+$' or length(url) > 2000 then
+    raise exception 'url must start with http:// or https://';
+  end if;
+  insert into public.items (id, user_id, kind, data, deleted, updated_at)
+  values (new_id, u, 'link', jsonb_build_object(
+    'url', url, 'shared_text', nullif(left(coalesce(shared_text, ''), 4000), ''), 'source_app', 'Claude',
+    'saved_at', now_ms, 'status', 'queued', 'tags', '[]'::jsonb, 'steps', '[]'::jsonb,
+    'countries', '[]'::jsonb, 'ref_links', '[]'::jsonb), false, now_ms);
+  return new_id;
+end;
+$$;
+
 revoke execute on function public.agent_user() from anon, authenticated, public;
 revoke execute on function public.create_agent_token() from anon, public;
 revoke execute on function public.revoke_agent_token() from anon, public;
@@ -102,3 +126,4 @@ grant execute on function public.revoke_agent_token() to authenticated;
 -- The scheduled task calls these with only the publishable key plus its agent key header.
 grant execute on function public.agent_pending() to anon, authenticated;
 grant execute on function public.agent_submit(text, jsonb) to anon, authenticated;
+grant execute on function public.agent_add_link(text, text) to anon, authenticated;

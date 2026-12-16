@@ -46,6 +46,15 @@ function start(anonKey) {
       }
       if (url.pathname === '/auth/v1/logout') return send(204, {});
       // Agent functions (supabase/agent.sql): authorized by the x-agent-token header, not a user token.
+      if (url.pathname === '/rest/v1/rpc/agent_add_link') {
+        const owner = agentKeys.get(req.headers['x-agent-token'] || '');
+        if (!owner) return send(401, { code: '28000', message: 'invalid agent key' });
+        const id = crypto.randomUUID();
+        const now = Date.now();
+        items.set(id, { id, user_id: owner, kind: 'link', deleted: false, updated_at: now, seq: ++seq,
+          data: { url: json.url, shared_text: json.shared_text, source_app: 'Claude', saved_at: now, status: 'queued', tags: [], steps: [], countries: [], ref_links: [] } });
+        return send(200, id);
+      }
       if (url.pathname === '/rest/v1/rpc/agent_pending' || url.pathname === '/rest/v1/rpc/agent_submit') {
         const owner = agentKeys.get(req.headers['x-agent-token'] || '');
         if (!owner) return send(401, { code: '28000', message: 'invalid agent key' });
