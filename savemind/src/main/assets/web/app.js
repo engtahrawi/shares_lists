@@ -32,6 +32,15 @@
   var AGENT_MODE = { id: 'agent', name: 'My Claude plan', by: 'Anthropic', site: 'claude.ai', keyUrl: 'https://github.com/engtahrawi/shares_lists/blob/claude/zealous-dijkstra-4lv3i6/agent/README.md', ph: '',
     how: '', cost: 'No API key. A scheduled Claude task on your own plan analyzes waiting links about once an hour, within your plan\'s usage limits.' };
   var AGENT_WAIT_TEXT = 'Saved and read. Your scheduled Claude task analyzes it within the hour; the brief appears here by itself.';
+  /** A new Claude chat asking the SaveMind connector to analyze this link now (same text as the apps' native code). */
+  function claudeChatUrl(l) {
+    var q = 'Using the SaveMind connector, analyze the link I just saved: call analyze_link with id "' + l.uid + '" and url "' + l.url + '".';
+    return 'https://claude.ai/new?q=' + encodeURIComponent(q);
+  }
+  function analyzeNowButton(l) {
+    return (S.settings.provider === 'agent' && l.uid && (isAgentWait(l) || l.status === 'queued'))
+      ? '<button class="btn sec" data-act="analyzeInClaude" data-id="' + l.id + '">Analyze now in Claude ↗</button>' : '';
+  }
   function isAgentWait(l) { return l.status === 'agent_wait' || l.status === 'agent_done'; }
   var agentKeyShown = '';
   function providerInfo(id) { return id === 'agent' ? AGENT_MODE : PROVIDERS.filter(function (p) { return p.id === id; })[0] || PROVIDERS[0]; }
@@ -1653,7 +1662,7 @@
     if (l.status === 'queued' || l.status === 'processing' || isAgentWait(l)) {
       h += '<div class="card"><span class="lbl">Brief by ' + aiOf(l) + '</span>';
       if (isAgentWait(l)) {
-        h += '<p class="s">' + AGENT_WAIT_TEXT + '</p>';
+        h += '<p class="s">' + AGENT_WAIT_TEXT + '</p>' + analyzeNowButton(l);
       } else if (l.error === 'needs_key') {
         h += '<p class="s">Waiting for a ' + AI() + ' API key. Add one in Settings and analysis starts automatically.</p>'
           + '<button class="btn sec" data-act="settings">Open Settings</button>';
@@ -1877,7 +1886,10 @@
         h += '<button class="btn pri" data-act="agentKey">Create agent key</button>';
       }
       h += '<span id="keyResult" class="src"></span>'
-        + '<button class="link" style="text-align:start" data-act="getKey">How to set up the scheduled task ↗</button></div>';
+        + '<button class="link" style="text-align:start" data-act="getKey">How to set up the scheduled task ↗</button></div>'
+        + '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Open Claude after saving</span>'
+        + '<span class="s">Each new link opens a Claude chat that analyzes it at once through your SaveMind connector, instead of waiting for the hourly task.</span></div>'
+        + '<button class="switch' + (st.autoClaude ? ' on' : '') + '" data-act="toggleAutoClaude" aria-label="Open Claude after saving"></button></div></div>';
     } else {
     h += '<div class="item">';
     h += '<div class="row between"><span class="lbl">' + esc(pv.name) + ' API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
@@ -2514,6 +2526,8 @@
         });
         break;
       case 'getKey': SM.openUrl(providerInfo(S.settings.provider).keyUrl); break;
+      case 'toggleAutoClaude': saveSettings({ autoClaude: !S.settings.autoClaude }); el.classList.toggle('on', !!S.settings.autoClaude); break;
+      case 'analyzeInClaude': if (l) SM.openUrl(claudeChatUrl(l)); break;
       case 'toggleAuto': saveSettings({ autoFile: !S.settings.autoFile }); el.classList.toggle('on', S.settings.autoFile); break;
       case 'export': SM.exportData(); break;
       case 'import': SM.importData(); break;

@@ -34,6 +34,13 @@ final class ClaudeClient {
             "Buy", "Review", "Reference", "Follow Up"
     };
 
+    /** A new Claude chat asking the SaveMind connector to analyze one saved link right away. */
+    static String chatUrl(String uid, String url) {
+        String q = "Using the SaveMind connector, analyze the link I just saved: call analyze_link with id \"" + uid
+                + "\" and url \"" + url + "\".";
+        return "https://claude.ai/new?q=" + android.net.Uri.encode(q);
+    }
+
     // ----------------------------------------------------------------- providers
 
     static final String[] PROVIDERS = {"claude", "gemini", "deepseek", "grok"};

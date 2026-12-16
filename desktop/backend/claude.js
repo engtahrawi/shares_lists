@@ -349,5 +349,11 @@ async function listModels(provider, apiKey) {
   }
 }
 
-module.exports = { analyze, testKey, listModels, ClaudeError, PROMPT_VERSION, CONTENT_TYPES, ACTIONS, parse, parseOther,
+/** A new Claude chat asking the SaveMind connector to analyze one saved link right away. */
+function chatUrl(uid, url) {
+  const q = 'Using the SaveMind connector, analyze the link I just saved: call analyze_link with id "' + uid + '" and url "' + url + '".';
+  return 'https://claude.ai/new?q=' + encodeURIComponent(q);
+}
+
+module.exports = { chatUrl, analyze, testKey, listModels, ClaudeError, PROMPT_VERSION, CONTENT_TYPES, ACTIONS, parse, parseOther,
   parseAnalysis, request, otherRequest, validCountries, PROVIDERS, isProvider, providerName, defaultModel, stripFences };

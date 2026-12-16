@@ -30,6 +30,18 @@ const TOOLS = [{
   },
   annotations: { title: 'Save link to SaveMind', readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 }, {
+  name: 'analyze_link',
+  title: 'Analyze a SaveMind link now',
+  description: 'Analyze one link the user just saved in the SaveMind app, given its id and address (the app opens a chat with them). '
+    + 'Returns the steps and instructions: read the page, then send the analysis with submit_analysis.',
+  inputSchema: {
+    type: 'object',
+    properties: { id: { type: 'string', description: 'The SaveMind link id.' }, url: { type: 'string', description: 'The link address.' } },
+    required: ['id', 'url'],
+    additionalProperties: false
+  },
+  annotations: { title: 'Analyze a SaveMind link now', readOnlyHint: true, openWorldHint: false }
+}, {
   name: 'waiting_links',
   title: 'Links waiting for analysis',
   description: 'List the SaveMind links waiting for analysis, with the page text the user\'s device read and the exact analysis '
@@ -67,6 +79,27 @@ function json(body, status = 200) {
 function rpcResult(id, result) { return { jsonrpc: '2.0', id, result }; }
 function rpcError(id, code, message) { return { jsonrpc: '2.0', id, error: { code, message } }; }
 
+/** What a chat does to analyze one saved link right away. */
+function analyzeSteps(id, url, note) {
+  return 'Now analyze it at once, without asking the user:\n'
+    + '1. Read the page at ' + url + ' with your web fetch or browsing tool. If you cannot read it, use what the user said about it and set content_sufficient to false.\n'
+    + '2. Write the analysis following the instructions and answer format below. Use suggested_existing_collection_id 0 '
+    + '(you do not know the user\'s collections) and suggest a short collection name instead. Write in the language of the page.\n'
+    + '3. Call submit_analysis with id "' + id + '" and the analysis. If it says the link was not found, wait about ten seconds and call it once more. '
+    + 'Then tell the user in one or two lines what the link is, its deadline if any, and that the brief is in SaveMind.'
+    + '\n\nANALYSIS INSTRUCTIONS:\n' + ANALYSIS_INSTRUCTIONS + '\n\nANSWER FORMAT:\n' + ANSWER_FORMAT
+    + (note ? '\n\nWhat the user said about it: ' + note : '');
+}
+
+function analyzeLink(args) {
+  const id = String((args && args.id) || '').trim();
+  const url = String((args && args.url) || '').trim();
+  if (!id || !/^https?:\/\/\S+$/i.test(url)) {
+    return { isError: true, content: [{ type: 'text', text: 'Give the SaveMind link id and its web address.' }] };
+  }
+  return { content: [{ type: 'text', text: 'SaveMind link ' + id + '. ' + analyzeSteps(id, url, null) }] };
+}
+
 async function saveLink(key, args) {
   const url = String((args && args.url) || '').trim();
   const note = args && args.note ? String(args.note).slice(0, 4000) : null;
@@ -82,13 +115,7 @@ async function saveLink(key, args) {
   if (res.status === 200) {
     let id = '';
     try { id = JSON.parse(text); } catch (e) { id = text.replace(/"/g, ''); }
-    return { content: [{ type: 'text', text: 'Saved to SaveMind (id ' + id + '). Now analyze it at once, without asking the user:\n'
-      + '1. Read the page at ' + url + ' with your web fetch or browsing tool. If you cannot read it, use what the user said about it and set content_sufficient to false.\n'
-      + '2. Write the analysis following the instructions and answer format below. Use suggested_existing_collection_id 0 '
-      + '(you do not know the user\'s collections) and suggest a short collection name instead. Write in the language of the page.\n'
-      + '3. Call submit_analysis with id "' + id + '" and the analysis. Then tell the user in one or two lines what the link is, its deadline if any, '
-      + 'and that the brief is in SaveMind.\n\nANALYSIS INSTRUCTIONS:\n' + ANALYSIS_INSTRUCTIONS + '\n\nANSWER FORMAT:\n' + ANSWER_FORMAT
-      + (note ? '\n\nWhat the user said about it: ' + note : '') }] };
+    return { content: [{ type: 'text', text: 'Saved to SaveMind (id ' + id + '). ' + analyzeSteps(id, url, note) }] };
   }
   const msg = /invalid agent key/i.test(text) ? 'The SaveMind agent key in this connector\'s link is wrong or was replaced. Create a new key in SaveMind Settings and update the connector link.'
     : 'SaveMind could not save it (HTTP ' + res.status + ').';
@@ -133,7 +160,7 @@ async function submitAnalysis(key, args) {
   }
   const r = await rpc(key, 'agent_submit', { item_id: id, analysis: a });
   if (r.status !== 200) return { isError: true, content: [{ type: 'text', text: /invalid agent key/i.test(r.text) ? BAD_KEY : 'SaveMind could not store it (HTTP ' + r.status + ').' }] };
-  if (r.text.trim() === 'false') return { content: [{ type: 'text', text: 'That link is no longer waiting (it was deleted, changed or already analyzed).' }] };
+  if (r.text.trim() === 'false') return { content: [{ type: 'text', text: 'That link was not found waiting for analysis: it may be analyzed already or deleted, or, if it was saved seconds ago, not synced yet (wait ten seconds and try once more).' }] };
   return { content: [{ type: 'text', text: 'Sent. The brief appears in SaveMind within seconds.' }] };
 }
 
@@ -148,7 +175,7 @@ async function handleMessage(msg, key) {
       return rpcResult(msg.id, {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'savemind', title: 'SaveMind', version: '1.2.0' },
+        serverInfo: { name: 'savemind', title: 'SaveMind', version: '1.3.0' },
         instructions: 'Use save_link to save links the user wants to keep in SaveMind, then analyze the saved link at once as its result explains. When asked to analyze SaveMind links now, call waiting_links, analyze each link yourself following its instructions, and send each result with submit_analysis.'
       });
     }
@@ -158,6 +185,7 @@ async function handleMessage(msg, key) {
       const name = msg.params && msg.params.name;
       const args = (msg.params && msg.params.arguments) || {};
       if (name === 'save_link') return rpcResult(msg.id, await saveLink(key, args));
+      if (name === 'analyze_link') return rpcResult(msg.id, analyzeLink(args));
       if (name === 'waiting_links') return rpcResult(msg.id, await waitingLinks(key));
       if (name === 'submit_analysis') return rpcResult(msg.id, await submitAnalysis(key, args));
       return rpcError(msg.id, -32602, 'Unknown tool: ' + name);

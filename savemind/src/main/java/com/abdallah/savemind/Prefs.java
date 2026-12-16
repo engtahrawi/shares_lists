@@ -70,6 +70,15 @@ final class Prefs {
     }
 
     /** When true, confident matches to existing collections are filed without review. */
+    /** In "My Claude plan" mode: open a Claude chat that analyzes each newly saved link at once. */
+    boolean autoClaude() {
+        return sp.getBoolean("autoClaude", false);
+    }
+
+    void setAutoClaude(boolean on) {
+        sp.edit().putBoolean("autoClaude", on).apply();
+    }
+
     boolean autoFile() {
         return sp.getBoolean("autoFile", false);
     }

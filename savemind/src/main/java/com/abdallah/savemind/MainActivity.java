@@ -316,6 +316,7 @@ public class MainActivity extends Activity {
                 settings.put("keys", keys);
                 settings.put("lang", p.briefLanguage());
                 settings.put("autoFile", p.autoFile());
+                settings.put("autoClaude", p.autoClaude());
                 settings.put("hasKey", p.hasApiKey());
                 settings.put("keyHint", p.apiKeyHint());
                 settings.put("onboarded", p.onboarded());
@@ -748,6 +749,7 @@ public class MainActivity extends Activity {
                 if (!lang.equals("auto") && !lang.equals("en") && !lang.equals("ar")) lang = "auto";
                 p.save(name, model, lang, o.optBoolean("autoFile", p.autoFile()));
                 if (o.optBoolean("onboarded", false)) p.setOnboarded();
+                if (o.has("autoClaude")) p.setAutoClaude(o.optBoolean("autoClaude"));
                 if (switched && !Analyzer.AGENT.equals(p.provider())) db().requeueAgentWaiting();
                 if (switched && p.hasApiKey()) {
                     db().requeueKeyFailures();

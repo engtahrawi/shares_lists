@@ -138,6 +138,8 @@ class Store {
   }
   briefLanguage() { return this.prefs.lang || 'auto'; }
   autoFile() { return !!this.prefs.autoFile; }
+  /** In "My Claude plan" mode: open a Claude chat that analyzes each newly saved link at once. */
+  autoClaude() { return !!this.prefs.autoClaude; }
   saveSettings(name, model, lang, autoFile) {
     Object.assign(this.prefs, { name, lang, autoFile: !!autoFile });
     this.prefs['model' + this.suffix(this.provider())] = model;

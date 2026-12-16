@@ -21,7 +21,7 @@ function createBridge(ctx) {
         links: store.allLinks(),
         collections: store.allCollections(),
         settings: {
-          name: store.name(), model: store.model(), lang: store.briefLanguage(), autoFile: store.autoFile(),
+          name: store.name(), model: store.model(), lang: store.briefLanguage(), autoFile: store.autoFile(), autoClaude: store.autoClaude(),
           hasKey: store.hasApiKey(), keyHint: store.apiKeyHint(), onboarded: store.onboarded(),
           provider: store.provider(), providerName: claude.providerName(store.provider()),
           keys: { claude: store.hasApiKeyFor('claude'), gemini: store.hasApiKeyFor('gemini'), deepseek: store.hasApiKeyFor('deepseek'), grok: store.hasApiKeyFor('grok') }
@@ -55,6 +55,11 @@ function createBridge(ctx) {
       }
       const id = store.insertLink(url, context, 'SaveMind', null);
       analyzer.kick();
+      if (store.provider() === 'agent' && store.autoClaude()) {
+        sync.requestSoon();
+        const l = store.getLink(id);
+        if (l && l.uid) platform.openExternal(claude.chatUrl(l.uid, l.url));
+      }
       return JSON.stringify({ ok: true, id });
     },
 
@@ -253,6 +258,7 @@ function createBridge(ctx) {
       if (!['auto', 'en', 'ar'].includes(lang)) lang = 'auto';
       store.saveSettings(name, model, lang, o.autoFile != null ? !!o.autoFile : store.autoFile());
       if (o.onboarded) { store.prefs.onboarded = true; store.save(); }
+      if ('autoClaude' in o) { store.prefs.autoClaude = !!o.autoClaude; store.save(); }
       if (switched && store.provider() !== 'agent') store.requeueAgentWaiting();
       if (switched && store.hasApiKey()) { store.requeueKeyFailures(); analyzer.kick(); }
       store.changed();

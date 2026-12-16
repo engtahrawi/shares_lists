@@ -90,6 +90,22 @@ public class ShareActivity extends Activity {
         savedId = Db.get(this).insertLink(pendingUrl, pendingShared, pendingSource, null);
         Analyzer.kick(this);
         showSaved();
+        openClaudeIfWanted(savedId);
+    }
+
+    /** In "My Claude plan" mode with the option on, a Claude chat analyzes the new link right away. */
+    private void openClaudeIfWanted(long id) {
+        Prefs prefs = new Prefs(this);
+        if (!Analyzer.AGENT.equals(prefs.provider()) || !prefs.autoClaude()) return;
+        JSONObject l = Db.get(this).getLink(id);
+        if (l == null || l.optString("uid", "").isEmpty()) return;
+        Sync.requestSoon(this);
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(ClaudeClient.chatUrl(l.optString("uid"), l.optString("url")))));
+            finish();
+        } catch (RuntimeException ignored) {
+            // no browser or Claude app: the hourly task analyzes it
+        }
     }
 
     private void showSaved() {
