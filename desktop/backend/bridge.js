@@ -99,9 +99,19 @@ function createBridge(ctx) {
         v.reviewed = 1;
       }
       if ('plan_rank' in input) v.plan_rank = input.plan_rank == null || !isFinite(Number(input.plan_rank)) ? null : Number(input.plan_rank);
-      if ('completed' in input) v.completed_at = input.completed ? Date.now() : null;
+      if ('completed' in input) {
+        v.completed_at = input.completed ? Date.now() : null;
+        if (!input.completed) v.stage = null;
+      }
+      if ('stage' in input && ['interested', 'preparing', 'submitted', 'accepted', 'rejected'].includes(input.stage)) {
+        const done = ['submitted', 'accepted', 'rejected'].includes(input.stage);
+        const cur = store.getLink(id);
+        v.stage = input.stage;
+        if (!done) v.completed_at = null;
+        else if (!cur || !cur.completed_at) v.completed_at = Date.now();
+      }
       if (Object.keys(v).length) store.updateLink(id, v);
-      if ('completed' in input) reminders.schedule(store.getLink(id));
+      if ('completed' in input || 'stage' in input) reminders.schedule(store.getLink(id));
     },
 
     setFlag(id, flag, on) {

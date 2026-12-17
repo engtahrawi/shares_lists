@@ -447,11 +447,24 @@ public class MainActivity extends Activity {
                 }
                 if (in.has("completed")) {
                     if (in.optBoolean("completed")) v.put("completed_at", System.currentTimeMillis());
-                    else v.putNull("completed_at");
+                    else {
+                        v.putNull("completed_at");
+                        v.putNull("stage");
+                    }
+                }
+                if (in.has("stage")) {
+                    String st = in.optString("stage");
+                    boolean done = st.equals("submitted") || st.equals("accepted") || st.equals("rejected");
+                    if (done || st.equals("interested") || st.equals("preparing")) {
+                        v.put("stage", st);
+                        JSONObject before = db().getLink(id);
+                        if (!done) v.putNull("completed_at");
+                        else if (before == null || before.isNull("completed_at")) v.put("completed_at", System.currentTimeMillis());
+                    }
                 }
                 if (v.size() > 0) {
                     db().updateLink(id, v);
-                    if (in.has("completed")) Reminders.schedule(MainActivity.this, db().getLink(id));
+                    if (in.has("completed") || in.has("stage")) Reminders.schedule(MainActivity.this, db().getLink(id));
                 }
             } catch (JSONException ignored) {
                 // malformed input from the page is ignored

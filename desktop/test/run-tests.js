@@ -258,6 +258,32 @@ function device(url) {
     for (const t of rem.stepTimers.values()) clearTimeout(t);
   });
 
+  await test('application stages set and clear completion', async () => {
+    const { createBridge } = require('../backend/bridge');
+    const rem = { schedule() {}, scheduleSteps() {} };
+    const bridge = createBridge({ store: A.store, analyzer: { kick() {} }, reminders: rem, sync: A.sync, platform: {}, version: 't' });
+    const id = A.store.insertLink('https://example.org/stage', '', 'SaveMind', null);
+    bridge.updateLink(id, JSON.stringify({ stage: 'preparing' }));
+    assert.strictEqual(A.store.getLink(id).stage, 'preparing');
+    assert.strictEqual(A.store.getLink(id).completed_at, null);
+    bridge.updateLink(id, JSON.stringify({ stage: 'submitted' }));
+    const at = A.store.getLink(id).completed_at;
+    assert.ok(at > 0, 'submitting completes the link');
+    bridge.updateLink(id, JSON.stringify({ stage: 'accepted' }));
+    assert.strictEqual(A.store.getLink(id).completed_at, at, 'the result keeps the submission date');
+    bridge.updateLink(id, JSON.stringify({ stage: 'bogus' }));
+    assert.strictEqual(A.store.getLink(id).stage, 'accepted');
+    bridge.updateLink(id, JSON.stringify({ completed: false }));
+    assert.strictEqual(A.store.getLink(id).stage, null);
+    assert.strictEqual(A.store.getLink(id).completed_at, null);
+    bridge.updateLink(id, JSON.stringify({ stage: 'rejected' }));
+    await A.sync.syncNow();
+    await B.sync.syncNow();
+    const other = B.store.allLinks().find((l) => l.url === 'https://example.org/stage');
+    assert.strictEqual(other.stage, 'rejected');
+    assert.ok(other.completed_at > 0);
+  });
+
   await test('Gemini, DeepSeek and Grok: requests, answers and model lists', async () => {
     const pd = (t) => (parseDeadline(t) ? parseDeadline(t) : null);
     const answer = { title: 'DAAD grant', summary: 'A grant.', content_type: 'opportunity', topic: 'Research', tags: ['PhD', '#Grant'],

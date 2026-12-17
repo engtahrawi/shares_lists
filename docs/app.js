@@ -98,6 +98,8 @@
   var paneId = null;
   var showMissed = false;
   var showCompleted = false;
+  var advOpen = false; // advanced settings expanded
+  var briefOpen = {}; // link id -> full brief shown
   var doneOpen = {}; // collection id -> completed section expanded
   var callbacks = {};
   var callbackSeq = 1;
@@ -195,9 +197,30 @@
 
   /** Countdown, tone and label for a link's deadline, or null when it has none. */
   function isDone(l) { return !!l.completed_at; }
+
+  // Application stages: interested -> preparing -> submitted -> accepted / not accepted.
+  // Submitted and the two results count as done: the link leaves the Planner and its reminders stop.
+  var STAGES = [['interested', 'Interested'], ['preparing', 'Preparing'], ['submitted', 'Submitted'], ['accepted', 'Accepted'], ['rejected', 'Not accepted']];
+  var DONE_STAGES = ['submitted', 'accepted', 'rejected'];
+  function isApplication(l) { return l.content_type === 'opportunity' || !!l.stage; }
+  function stageName(st) {
+    for (var i = 0; i < STAGES.length; i++) if (STAGES[i][0] === st) return STAGES[i][1];
+    return '';
+  }
+  function stageOf(l) {
+    if (stageName(l.stage) && (DONE_STAGES.indexOf(l.stage) >= 0) === isDone(l)) return l.stage;
+    if (isDone(l)) return 'submitted';
+    return l.progress || stepsDone(l) ? 'preparing' : 'interested';
+  }
+  function stageChip(l) {
+    if (!isApplication(l)) return isDone(l) ? '<span class="chip donechip">✓ Complete</span>' : '';
+    var st = stageOf(l);
+    return '<span class="chip stage ' + st + '">' + (st === 'submitted' ? '✓ ' : st === 'accepted' ? '★ ' : '') + esc(stageName(st)) + '</span>';
+  }
+
   function deadlineInfo(l) {
     if (!hasDeadline(l)) return null;
-    if (isDone(l)) return { passed: true, days: 0, tone: 'done', label: 'Completed' };
+    if (isDone(l)) return { passed: true, days: 0, tone: 'done', label: isApplication(l) ? stageName(stageOf(l)) : 'Completed' };
     var passed = l.deadline_at < Date.now();
     var days = Math.round((startOfDay(l.deadline_at) - startOfDay(Date.now())) / 86400000);
     var tone = passed ? 'closed' : days <= 3 ? 'urgent' : days <= 14 ? 'soon' : 'later';
@@ -274,23 +297,7 @@
   }
   function addDays(ms, n) { var d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); }
   function dueIn(l) { return Math.round((startOfDay(l.deadline_at) - startOfDay(Date.now())) / DAY); }
-  function fmtDays(n) { n = Math.round(n * 10) / 10; return n + ' day' + (n === 1 ? '' : 's'); }
   function relDay(l) { var d = dueIn(l); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'; }
-
-  /** Work still to do for each of the next n weeks, counted in the week of each deadline. */
-  function workload(n) {
-    var start = mondayOf(Date.now());
-    var weeks = [];
-    for (var i = 0; i < n; i++) weeks.push({ start: addDays(start, 7 * i), need: 0, items: [] });
-    plannerOrder().forEach(function (x) {
-      var k = Math.floor((startOfDay(x.l.deadline_at) - start) / (7 * DAY));
-      if (k < 0 || k >= n) return;
-      weeks[k].need += x.p.remaining;
-      weeks[k].items.push(x);
-    });
-    weeks.forEach(function (w) { w.need = Math.round(w.need * 10) / 10; });
-    return weeks;
-  }
 
   function tableToggle(key) {
     return '<button class="link" data-act="dashTable" data-v="' + key + '">' + (dashTable[key] ? 'Chart view' : 'Table view') + '</button>';
@@ -309,10 +316,9 @@
     open.forEach(function (l) { countriesOf(l).forEach(function (c) { countries[c] = (countries[c] || 0) + 1; }); });
     var nCountries = Object.keys(countries).length;
     var soon = open.filter(function (l) { return hasDeadline(l) && dueIn(l) < 7; }).sort(function (a, b) { return a.deadline_at - b.deadline_at; });
-    var weeks = workload(6);
-    var four = weeks.slice(0, 4);
-    var planned = four.reduce(function (t, w) { return t + w.need; }, 0);
-    var over = four.filter(function (w) { return w.need > 5; }).length;
+    var apps = S.links.filter(function (l) { return !l.archived && isApplication(l); });
+    var waitingN = apps.filter(function (l) { return stageOf(l) === 'submitted'; }).length;
+    var acceptedN = apps.filter(function (l) { return stageOf(l) === 'accepted'; }).length;
     var stepsTotal = 0, stepsDone = 0;
     open.forEach(function (l) {
       stepsTotal += stepsOf(l).length;
@@ -321,27 +327,82 @@
     var name = S.settings.name || '';
     var greet = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
 
-    var h = '<div class="body dash"><div class="row between wrap" style="align-items:flex-end;gap:12px"><div class="col" style="gap:2px">'
+    var h = '<div class="body dash"><div class="row between' + (desk ? ' wrap" style="align-items:flex-end;gap:12px">' : '" style="align-items:flex-start;gap:12px">') + '<div class="col" style="gap:2px">'
       + '<span class="s">' + WEEKDAYS[now.getDay()] + ', ' + now.getDate() + ' ' + MONTH_NAMES[now.getMonth()] + '</span>'
       + '<h1 class="h1" dir="auto">' + esc(greet + (name ? ', ' + name : '')) + '</h1></div>'
-      + '<button class="btn pri" style="background:var(--ink);min-height:40px" data-tab="#/planner">Open Planner</button></div>';
+      + (desk ? '<button class="btn pri" style="background:var(--ink);min-height:40px" data-tab="#/planner">Open Planner</button>'
+        : '<div class="row"><button class="avatar" style="background:var(--soft);color:var(--ink)" data-act="search" aria-label="Search">' + I.searchSm + '</button>'
+        + '<button class="avatar" data-act="settings" aria-label="Settings">' + esc(initials(name || 'S').charAt(0)) + '</button></div>') + '</div>';
+
+    if (canAnalyze() && !S.settings.hasKey) h += keyNotice();
+    var pending = inboxItems().length;
+    if (pending) {
+      h += '<button class="hero" data-tab="#/inbox"><div><p class="k">Inbox</p><p class="v">' + pending + ' to review</p></div><span class="btn">Review</span></button>';
+    }
 
     if (!opps.length) {
-      return h + '<div class="card empty"><div class="big">' + I.grid + '</div><p class="t">Your dashboard fills up as you save opportunities</p>'
-        + '<p class="s">' + (web ? 'Save links with the SaveMind app on Android or Mac; they appear here within seconds.' : 'Share an opportunity to SaveMind or add a link.') + '</p></div></div>';
+      h += '<div class="card empty"><div class="big">' + I.grid + '</div><p class="t">Your dashboard fills up as you save opportunities</p>'
+        + '<p class="s">' + (web ? 'Save links with the SaveMind app on Android or Mac; they appear here within seconds.' : 'Share an opportunity to SaveMind or add a link.') + '</p>'
+        + (canAnalyze() ? '<button class="btn pri" data-act="add">+ Add Link</button>' : '') + '</div>';
+      return h + homeTail() + '</div>';
     }
 
     h += '<section class="kpis" aria-label="Summary">'
       + kpi('Open opportunities', String(open.length), nCountries ? 'across ' + nCountries + ' countr' + (nCountries === 1 ? 'y' : 'ies') : 'no countries yet')
       + kpi('Closing this week', String(soon.length), soon.length ? 'next: ' + titleOf(soon[0]) + ', ' + relDay(soon[0]) : 'nothing this week', soon.length ? 'var(--red)' : '')
-      + kpi('Work planned, next 4 weeks', fmtDays(planned), over ? over + ' week' + (over === 1 ? ' is' : 's are') + ' overloaded' : 'no overloaded weeks')
+      + kpi('Awaiting result', String(waitingN), acceptedN ? acceptedN + ' accepted so far' : 'applications you have submitted')
       + '<div class="kpi"><span class="kl">Preparation steps done</span><span class="kv">' + stepsDone + ' <small>of ' + stepsTotal + '</small></span>'
       + '<div class="pbar" style="flex:none;width:100%"><div style="width:' + (stepsTotal ? Math.round(100 * stepsDone / stepsTotal) : 0) + '%"></div></div></div>'
       + '</section>';
 
-    h += '<div class="dgrid">' + calendarCard() + workloadCard(weeks) + '</div>';
-    h += '<div class="dgrid">' + countryCard(countries) + upNextCard() + '</div>';
-    return h + '</div>';
+    h += '<div class="dgrid">' + upNextCard() + calendarCard() + '</div>';
+    h += '<div class="dgrid">' + pipelineCard(apps) + countryCard(countries) + '</div>';
+    return h + homeTail() + '</div>';
+  }
+
+  /** Collections and recent links, under the dashboard on Home. */
+  function homeTail() {
+    var deadlines = upcomingDeadlines();
+    var h = '';
+    var cols = S.collections.filter(function (c) { return countIn(c.id) > 0; })
+      .sort(function (a, b) { return countIn(b.id) - countIn(a.id); }).slice(0, desk ? 6 : 4);
+    if (cols.length) {
+      h += '<div class="row between"><h3 class="h2">Collections</h3><button class="link" data-tab="#/collections">See all</button></div>';
+      h += '<div class="grid2' + (desk ? ' grid3' : '') + '">' + cols.map(function (c) {
+        var col = colorOf(c);
+        var n = countIn(c.id);
+        var due = deadlines.filter(function (l) { return l.collection_id === c.id; }).length;
+        return '<button class="card tap" data-go="#/c/' + c.id + '"><div class="tile" style="background:' + col[0] + ';color:' + col[1] + '">'
+          + esc(initials(c.name)) + '</div><p class="t clamp2" dir="auto">' + esc(c.name) + '</p><span class="src">'
+          + n + ' link' + (n === 1 ? '' : 's') + (due ? ' · ' + due + ' deadline' + (due === 1 ? '' : 's') : '') + '</span></button>';
+      }).join('') + '</div>';
+    }
+    var recent = S.links.filter(function (l) { return !l.archived; }).slice(0, desk ? 8 : 10);
+    if (recent.length) {
+      h += '<div class="row between"><h3 class="h2">Recently saved</h3><button class="link" data-act="search">Search</button></div>';
+      h += '<div class="col" style="gap:10px">' + recent.map(function (l) { return linkRow(l); }).join('') + '</div>';
+    }
+    return h;
+  }
+
+  /** How many applications sit at each stage. */
+  function pipelineCard(apps) {
+    var counts = {};
+    STAGES.forEach(function (s) { counts[s[0]] = 0; });
+    apps.forEach(function (l) { counts[stageOf(l)]++; });
+    var h = '<section class="card dcard" aria-label="Applications by stage"><div class="row between"><h2 class="h2">Applications by stage</h2>' + (apps.length ? tableToggle('pipe') : '') + '</div>';
+    if (!apps.length) return h + '<p class="s">Opportunities you save appear here, from interested to the final result.</p></section>';
+    if (dashTable.pipe) {
+      return h + '<table class="dtable"><thead><tr><th>Stage</th><th>Applications</th></tr></thead><tbody>' + STAGES.map(function (s) {
+        return '<tr><td>' + esc(s[1]) + '</td><td>' + counts[s[0]] + '</td></tr>';
+      }).join('') + '</tbody></table></section>';
+    }
+    var max = Math.max.apply(null, STAGES.map(function (s) { return counts[s[0]]; })) || 1;
+    return h + '<div class="hbars">' + STAGES.map(function (s) {
+      var n = counts[s[0]];
+      return '<button class="hrow" data-act="stageFilter" data-v="' + s[0] + '" data-tip="' + esc(s[1] + ': ' + n) + '"><span class="hl">' + esc(s[1]) + '</span>'
+        + '<span class="htrack"><span class="hbar' + (n ? '' : ' zero') + '" style="width:' + (n ? 100 * n / max : 0) + '%"></span></span><span class="hv">' + n + '</span></button>';
+    }).join('') + '</div><span class="src">Tap a stage to list its applications.</span></section>';
   }
 
   function calendarCard() {
@@ -380,34 +441,6 @@
     return h + '</section>';
   }
 
-  function workloadCard(weeks) {
-    var max = Math.max(10, Math.ceil(Math.max.apply(null, weeks.map(function (w) { return w.need; }))));
-    var h = '<section class="card dcard" aria-label="Workload by week"><div class="row between"><h2 class="h2">Workload by week</h2>' + tableToggle('work') + '</div>'
-      + '<span class="s">Days of work due each week, against 5 working days</span>';
-    if (dashTable.work) {
-      return h + '<table class="dtable"><thead><tr><th>Week of</th><th>Days needed</th><th>Opportunities</th></tr></thead><tbody>' + weeks.map(function (w) {
-        return '<tr><td>' + esc(shortDate(w.start)) + '</td><td>' + w.need + (w.need > 5 ? ' (over)' : '') + '</td><td dir="auto">'
-          + esc(w.items.map(function (x) { return titleOf(x.l); }).join(', ') || '-') + '</td></tr>';
-      }).join('') + '</tbody></table></section>';
-    }
-    h += '<div class="wchart"><span class="wy top">' + max + '</span><span class="wy bottom">0</span>'
-      + '<div class="wcap" style="bottom:' + (100 * 5 / max) + '%"><span>5 working days</span></div><div class="wbars">'
-      + weeks.map(function (w) {
-        var pct = w.need ? Math.max(1.5, 100 * w.need / max) : 0;
-        var tip = 'Week of ' + shortDate(w.start) + ': ' + fmtDays(w.need) + ' of work'
-          + (w.items.length ? ' (' + w.items.map(function (x) { return titleOf(x.l); }).join(', ') + ')' : '');
-        return '<div class="wcol" data-tip="' + esc(tip) + '" tabindex="0" aria-label="' + esc(tip) + '">'
-          + (w.need > 5 ? '<span class="wval">' + w.need + '</span>' : '')
-          + '<div class="wbar' + (w.need > 5 ? ' over' : '') + '" style="height:' + pct + '%"></div></div>';
-      }).join('') + '</div></div><div class="wlabels">' + weeks.map(function (w) { return '<span>' + esc(shortDate(w.start)) + '</span>'; }).join('') + '</div>';
-    var overW = weeks.filter(function (w) { return w.need > 5; });
-    if (overW.length) {
-      var first = overW[0].items.slice().sort(function (a, b) { return b.p.remaining - a.p.remaining; })[0];
-      h += '<div class="notice" style="padding:10px 12px"><p class="s"><b style="color:var(--amber)">' + overW.length + ' week' + (overW.length === 1 ? ' is' : 's are') + ' overloaded.</b> '
-        + (first ? 'Start ' + esc(titleOf(first.l)) + ' early to spread the work.' : '') + '</p></div>';
-    }
-    return h + '</section>';
-  }
 
   function countryCard(countries) {
     var list = Object.keys(countries).map(function (c) { return { c: c, n: countries[c] }; })
@@ -613,7 +646,7 @@
       var p = planOf(l);
       return '<button class="drow" data-act="open" data-id="' + l.id + '">' + (hasDeadline(l) ? dateTile(l, false) : thumb(l))
         + '<div class="col grow"><p class="t clamp2" dir="auto">' + esc(titleOf(l)) + '</p><span class="src" dir="auto">' + esc(sub) + '</span></div>'
-        + (p ? startChip(p) : isDone(l) ? '<span class="chip donechip">✓ Complete</span>' : '') + '</button>';
+        + (p ? planChip(l, p) : stageChip(l)) + '</button>';
     }
     if (!shown.length) {
       h += '<div class="empty"><p class="s">' + (!links.length ? 'Nothing here yet.' : finished.length === links.length ? 'Everything here is complete.'
@@ -723,21 +756,14 @@
   function shortDate(ms) { var d = new Date(ms); return d.getDate() + ' ' + MONTHS[d.getMonth()]; }
 
   /**
-   * Plan for one opportunity. Start by = deadline day minus the work estimate minus 1 buffer day.
-   * Groups: today (start by is today or earlier), week (within 7 days), later, missed (deadline passed).
+   * Plan for one opportunity. Groups: week (closes within 7 days), month (within 30 days), later,
+   * missed (deadline passed) and completed.
    */
   function planOf(l) {
     if (!hasDeadline(l)) return null;
-    var known = !!l.effort_days;
-    var effort = known ? l.effort_days : 1;
-    var d = new Date(startOfDay(l.deadline_at));
-    d.setDate(d.getDate() - (effort + 1));
-    var startBy = d.getTime();
-    var today = startOfDay(Date.now());
-    var steps = stepsOf(l), done = stepsDone(l);
-    var group = isDone(l) ? 'completed' : l.deadline_at < Date.now() ? 'missed' : startBy <= today ? 'today' : startBy < today + 7 * DAY ? 'week' : 'later';
-    var remaining = steps.length ? effort * (1 - done / steps.length) : effort;
-    return { known: known, effort: effort, startBy: startBy, group: group, steps: steps, done: done, remaining: remaining };
+    var days = dueIn(l);
+    var group = isDone(l) ? 'completed' : l.deadline_at < Date.now() ? 'missed' : days <= 7 ? 'week' : days <= 30 ? 'month' : 'later';
+    return { group: group, steps: stepsOf(l), done: stepsDone(l) };
   }
 
   function plannerItems() {
@@ -748,19 +774,19 @@
   function hasRank(l) { return l.plan_rank !== null && l.plan_rank !== undefined; }
 
   /**
-   * Open opportunities in working order: the suggested order (by start date), or the user's own
-   * order once they have dragged one. A link without a rank goes before the first ranked link
-   * that should start later than it.
+   * Open opportunities in working order: the suggested order (soonest deadline first), or the
+   * user's own order once they have dragged one. A link without a rank goes before the first
+   * ranked link that closes later than it.
    */
   function plannerOrder() {
     var list = plannerItems().filter(function (x) { return x.p.group !== 'missed' && x.p.group !== 'completed'; })
-      .sort(function (a, b) { return a.p.startBy - b.p.startBy || a.l.deadline_at - b.l.deadline_at; });
+      .sort(function (a, b) { return a.l.deadline_at - b.l.deadline_at; });
     var out = list.filter(function (x) { return hasRank(x.l); }).sort(function (a, b) { return a.l.plan_rank - b.l.plan_rank; });
     if (!out.length) return list;
     list.forEach(function (x) {
       if (hasRank(x.l)) return;
       for (var i = 0; i < out.length; i++) {
-        if (hasRank(out[i].l) && out[i].p.startBy > x.p.startBy) { out.splice(i, 0, x); return; }
+        if (hasRank(out[i].l) && out[i].l.deadline_at > x.l.deadline_at) { out.splice(i, 0, x); return; }
       }
       out.push(x);
     });
@@ -779,37 +805,19 @@
     render(false);
   }
 
-  function startChip(p) {
-    if (p.group === 'completed') return '<span class="dchip done">✓ Complete</span>';
+  /** The chip on a Planner row: the application stage, or the countdown for other deadlines. */
+  function planChip(l, p) {
     if (p.group === 'missed') return '<span class="dchip closed">Closed</span>';
-    if (p.group === 'today') return '<span class="dchip urgent">Start today</span>';
-    return '<span class="dchip ' + (p.group === 'week' ? 'soon' : '') + '">Start ' + esc(shortDate(p.startBy)) + '</span>';
-  }
-
-  function effortText(p) {
-    return p.known ? 'about ' + p.effort + ' day' + (p.effort === 1 ? '' : 's') + ' of work' : 'work not estimated yet';
-  }
-
-  /** First point where the remaining work due by a deadline exceeds the days left before it. */
-  function overload(order) {
-    var byDeadline = order.slice().sort(function (a, b) { return a.l.deadline_at - b.l.deadline_at; });
-    var today = startOfDay(Date.now()), need = 0, involved = [];
-    for (var i = 0; i < byDeadline.length; i++) {
-      var x = byDeadline[i];
-      need += x.p.remaining;
-      involved.push(x);
-      var have = Math.max(0, Math.round((startOfDay(x.l.deadline_at) - today) / DAY));
-      if (need > have + 0.01) return { until: x.l.deadline_at, need: Math.ceil(need), have: have, items: involved.slice() };
-    }
-    return null;
+    if (isApplication(l)) return stageChip(l);
+    return p.group === 'completed' ? stageChip(l) : deadlineChip(l);
   }
 
   function planRow(x, n, drag) {
     var l = x.l, p = x.p;
     var h = '<button class="prow" data-act="open" data-id="' + l.id + '">'
       + (drag ? '<span class="ogrip" title="Drag to reorder" aria-hidden="true">' + I.grip + '</span>' : '') + dateTile(l, false)
-      + '<div class="col grow" style="gap:5px"><div class="row between" style="align-items:flex-start"><p class="t" dir="auto">' + esc(titleOf(l)) + '</p>' + startChip(p) + '</div>'
-      + '<span class="src">Closes ' + esc(shortDate(l.deadline_at)) + ' · ' + effortText(p) + '</span>'
+      + '<div class="col grow" style="gap:5px"><div class="row between" style="align-items:flex-start"><p class="t" dir="auto">' + esc(titleOf(l)) + '</p>' + planChip(l, p) + '</div>'
+      + '<span class="src">Closes ' + esc(shortDate(l.deadline_at)) + ' · ' + relDay(l) + '</span>'
       + (l.progress ? '<span class="pnow clamp2">' + esc(l.progress) + '</span>' : '');
     if (p.steps.length) {
       h += '<div class="row"><div class="pbar"><div style="width:' + Math.round(100 * p.done / p.steps.length) + '%"></div></div>'
@@ -818,14 +826,6 @@
     return h + '</div></button>';
   }
 
-  function upNextRow(x) {
-    var l = x.l, p = x.p;
-    var sub = p.known ? 'About ' + p.effort + ' day' + (p.effort === 1 ? '' : 's') + ' of work' : 'Work not estimated yet';
-    if (p.steps.length) sub += ' · ' + p.done + ' of ' + p.steps.length + ' steps';
-    return '<button class="drow" data-act="open" data-id="' + l.id + '">' + dateTile(l, false)
-      + '<div class="col grow"><p class="t clamp2" dir="auto">' + esc(titleOf(l)) + '</p><span class="src">' + esc(sub) + '</span></div>'
-      + startChip(p) + '</button>';
-  }
 
   function refsRead(l) {
     return (Array.isArray(l.ref_links) ? l.ref_links : []).filter(function (r) { return r.status === 'read'; }).length;
@@ -836,54 +836,27 @@
     var order = plannerOrder();
     var missed = items.filter(function (x) { return x.p.group === 'missed'; })
       .sort(function (a, b) { return b.l.deadline_at - a.l.deadline_at; });
-    var total = 0;
-    order.forEach(function (x) { if (x.p.known) total += x.p.effort; });
     var h = '<div class="body"><div class="col" style="gap:2px"><h1 class="h1">Planner</h1>'
-      + '<span class="s">' + order.length + ' open opportunit' + (order.length === 1 ? 'y' : 'ies')
-      + (total ? ' · about ' + total + ' days of work' : '') + '</span></div>';
+      + '<span class="s">' + order.length + ' open opportunit' + (order.length === 1 ? 'y' : 'ies') + '</span></div>';
 
     if (!items.length) {
       return h + '<div class="empty"><div class="big">' + I.planner + '</div><p class="t">No deadlines yet</p>'
         + '<p class="s">When ' + AI() + ' finds a closing date in a saved opportunity, it appears here in the order you should work on it. You can also set a deadline on any link.</p></div></div>';
     }
 
-    var today = order.filter(function (x) { return x.p.group === 'today'; });
+    var week = order.filter(function (x) { return x.p.group === 'week'; });
     var now = new Date();
-    var focus;
-    if (today.length) {
-      var first = today[0];
-      focus = 'Begin with ' + titleOf(first.l) + ': ' + effortText(first.p) + ', closes ' + shortDate(first.l.deadline_at) + '.';
-    } else if (order.length) {
-      focus = 'Next: ' + titleOf(order[0].l) + ', start by ' + shortDate(order[0].p.startBy) + '.';
-    } else {
-      focus = 'Every saved deadline has passed.';
-    }
+    var soonest = order.slice().sort(function (a, b) { return a.l.deadline_at - b.l.deadline_at; })[0];
+    var focus = soonest ? 'Next deadline: ' + titleOf(soonest.l) + ', ' + relDay(soonest.l) + ' (' + shortDate(soonest.l.deadline_at) + ').' : 'Every saved deadline has passed.';
     h += '<div class="hero" style="flex-direction:column;align-items:flex-start;gap:4px"><p class="k">Today · ' + WEEKDAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()] + '</p>'
-      + '<p class="v" style="font-size:22px">' + (today.length ? today.length + ' to start today' : 'Nothing to start today') + '</p>'
+      + '<p class="v" style="font-size:22px">' + (week.length ? week.length + ' closing this week' : 'Nothing closes this week') + '</p>'
       + '<p class="k" style="opacity:.85;line-height:1.4" dir="auto">' + esc(focus) + '</p></div>';
-
-    var unknown = order.filter(function (x) { return !x.p.known; }).length;
-    if (unknown && canAnalyze()) {
-      h += '<div class="card" style="gap:8px"><p class="t">' + unknown + ' opportunit' + (unknown === 1 ? 'y has' : 'ies have') + ' no work estimate yet</p>'
-        + '<p class="s">They were saved before the Planner existed, so they are ordered as if they need 1 day. ' + AI() + ' can estimate the work and list the steps.</p>'
-        + '<button class="btn sec" data-act="planReanalyze">Analyze ' + (unknown === 1 ? 'it' : 'them') + '</button></div>';
-    }
-
-    var over = overload(order);
-    if (over) {
-      var biggest = over.items.slice().sort(function (a, b) { return b.p.remaining - a.p.remaining; })[0];
-      var msg = over.items.length === 1
-        ? titleOf(biggest.l) + ' needs about ' + over.need + ' days of work, but only ' + over.have + ' remain before it closes. Start now, or consider skipping it.'
-        : over.items.length + ' opportunities closing by ' + shortDate(over.until) + ' need about ' + over.need + ' days of work, but only ' + over.have
-          + ' remain. Start ' + titleOf(biggest.l) + ' now, or skip one of them.';
-      h += '<div class="notice" role="note"><p class="t">Busy until ' + esc(shortDate(over.until)) + '</p><p class="s" dir="auto">' + esc(msg) + '</p></div>';
-    }
 
     if (manualOrder()) {
       h += '<div class="row between"><span class="glabel">Your order</span><button class="link" data-act="planReset">Use suggested order</button></div>'
         + '<div class="dlist plist">' + order.map(function (x, i) { return planRow(x, i + 1, true); }).join('') + '</div>';
     } else {
-      [['today', 'Start today', 'var(--red)'], ['week', 'This week', 'var(--amber)'], ['later', 'Later', 'var(--muted-2)']].forEach(function (g) {
+      [['week', 'This week', 'var(--red)'], ['month', 'This month', 'var(--amber)'], ['later', 'Later', 'var(--muted-2)']].forEach(function (g) {
         var list = order.filter(function (x) { return x.p.group === g[0]; });
         if (!list.length) return;
         h += '<span class="glabel" style="color:' + g[2] + '">' + g[1] + '</span><div class="dlist plist">'
@@ -899,7 +872,7 @@
       if (showCompleted) {
         h += '<div class="dlist">' + completed.map(function (l) {
           return '<button class="prow" data-act="open" data-id="' + l.id + '"><span class="pnum done">✓</span><div class="col grow" style="gap:3px"><div class="row between"><p class="t" dir="auto">'
-            + esc(titleOf(l)) + '</p></div><span class="src">Completed ' + esc(shortDate(l.completed_at)) + (hasDeadline(l) ? ' · deadline ' + esc(shortDate(l.deadline_at)) : '') + '</span></div></button>';
+            + esc(titleOf(l)) + '</p>' + stageChip(l) + '</div><span class="src">' + (isApplication(l) ? 'Submitted ' : 'Completed ') + esc(shortDate(l.completed_at)) + (hasDeadline(l) ? ' · deadline ' + esc(shortDate(l.deadline_at)) : '') + '</span></div></button>';
         }).join('') + '</div>';
       }
     }
@@ -908,7 +881,7 @@
       if (showMissed) {
         h += '<div class="dlist">' + missed.map(function (x) {
           return '<button class="prow" data-act="open" data-id="' + x.l.id + '"><span class="pnum">·</span><div class="col grow" style="gap:3px"><div class="row between"><p class="t" dir="auto">'
-            + esc(titleOf(x.l)) + '</p>' + startChip(x.p) + '</div><span class="src">Closed ' + esc(shortDate(x.l.deadline_at)) + '</span></div></button>';
+            + esc(titleOf(x.l)) + '</p>' + planChip(x.l, x.p) + '</div><span class="src">Closed ' + esc(shortDate(x.l.deadline_at)) + '</span></div></button>';
         }).join('') + '</div>';
       }
     }
@@ -919,10 +892,9 @@
     var p = planOf(l);
     if (!p || p.group === 'missed') return '';
     var open = !!planOpen[l.id];
-    var summary = (p.known ? 'About ' + p.effort + ' day' + (p.effort === 1 ? '' : 's') + ' of work' : 'Work not estimated yet')
-      + (p.steps.length ? ' · ' + p.done + ' of ' + p.steps.length + ' steps done' : '');
+    var summary = p.steps.length ? p.done + ' of ' + p.steps.length + ' steps done' : 'No steps yet';
     var h = '<section class="plan" aria-label="Your plan"><button class="phead" data-act="planToggle" data-id="' + l.id + '" aria-expanded="' + open + '">'
-      + '<div class="col grow" style="gap:6px"><div class="row"><span class="t">Your plan</span>' + startChip(p) + '</div>'
+      + '<div class="col grow" style="gap:6px"><div class="row"><span class="t">Your plan</span></div>'
       + '<span class="s">' + esc(summary) + '</span>'
       + (p.steps.length ? '<div class="pbar"><div style="width:' + Math.round(100 * p.done / p.steps.length) + '%"></div></div>' : '')
       + '</div><span class="chev' + (open ? ' open' : '') + '">' + I.chevron + '</span></button>';
@@ -939,10 +911,9 @@
             + '<button class="pdel" data-act="stepRemove" data-id="' + l.id + '" data-i="' + i + '" aria-label="Remove step">×</button></div>';
         }).join('') + '</div>';
       } else {
-        h += '<p class="s">No preparation steps yet.' + (p.known ? '' : canAnalyze() ? ' Analyze again from the ⋯ menu, or add your own.' : ' Add your own.') + '</p>';
+        h += '<p class="s">No preparation steps yet. Add your own, or paste a task list.</p>';
       }
-      h += '<div class="row between wrap"><button class="link" style="text-align:start" data-act="stepAdd" data-id="' + l.id + '">+ Add steps</button>'
-        + '<button class="link" style="color:var(--muted-2)" data-act="editEffort" data-id="' + l.id + '">Edit work estimate</button></div></div>';
+      h += '<div class="row between wrap"><button class="link" style="text-align:start" data-act="stepAdd" data-id="' + l.id + '">+ Add steps</button></div></div>';
     }
     return h + '</section>';
   }
@@ -1196,10 +1167,8 @@
       return '<span class="chip proc">' + (l.attempts ? 'Retrying soon' : 'Queued') + '</span>';
     }
     if (l.status === 'failed') return '<span class="chip unav">Failed</span>';
-    if (l.source_level === 'FULL') return '<span class="chip full">Full source</span>';
-    if (l.source_level === 'PARTIAL') return '<span class="chip part">Partial source</span>';
-    if (l.source_level === 'UNAVAILABLE') return '<span class="chip unav">Unavailable</span>';
-    return '<span class="chip">Saved</span>';
+    if (l.source_level === 'UNAVAILABLE') return '<span class="chip unav">Page not readable</span>';
+    return '';
   }
   function levelClass(l) {
     if (l.status === 'failed' || l.source_level === 'UNAVAILABLE') return 'unav';
@@ -1217,9 +1186,9 @@
 
   function linkRow(l, opts) {
     opts = opts || {};
-    var chip = isDone(l) ? '<span class="chip donechip">✓ Complete</span>'
+    var chip = isDone(l) || (isApplication(l) && stageOf(l) !== 'interested') ? stageChip(l)
       : l.status === 'analyzed' || l.status === 'partial'
-      ? '<span class="chip ' + levelClass(l) + '">' + esc(shortAction(l)) + '</span>'
+      ? '<span class="chip">' + esc(shortAction(l)) + '</span>'
       : levelChip(l);
     return '<button class="card rowcard tap" data-act="open" data-id="' + l.id + '">' + (hasDeadline(l) ? dateTile(l, false) : thumb(l))
       + '<div class="col grow"><p class="t clamp2" dir="auto">' + esc(titleOf(l)) + '</p>'
@@ -1299,13 +1268,13 @@
       case 'planner': html = viewPlanner(); tab = 'planner'; break;
       case 'settings': html = viewSettings(); break;
       case 'welcome': html = viewWelcome(); break;
-      case 'dashboard': html = viewDashboard(); tab = 'home'; break;
-      default: html = web ? viewDashboard() : viewHome(); tab = 'home';
+      case 'dashboard': nav[nav.length - 1] = '#/home'; html = viewDashboard(); tab = 'home'; break;
+      default: html = viewDashboard(); tab = 'home';
     }
     if (web && !(S.account || {}).signedIn) { html = viewLogin(); name = 'login'; tab = null; }
     view.innerHTML = html;
     document.body.classList.toggle('onboarding', name === 'welcome' || name === 'login');
-    var wide = desk && (name === 'dashboard' || (web && name === 'home'));
+    var wide = desk && (name === 'dashboard' || name === 'home');
     document.body.classList.toggle('wide', wide);
     document.body.classList.toggle('nosel', wide && paneId === null);
     renderTabs(tab);
@@ -1333,8 +1302,8 @@
     var h = '<div class="sbrand"><span class="slogo">' + I.bookmark + '</span><span>SaveMind</span></div>'
       + (canAnalyze() ? '<button class="btn pri" data-act="add" style="min-height:38px;width:100%">' + I.plusSm + ' Add link</button>' : '')
       + '<button class="ssearch" data-act="search">' + I.searchSm + '<span class="grow">Search</span><span class="src">⌘K</span></button>'
-      + (web ? item('#/home', 'Dashboard', I.grid) : item('#/home', 'Home', I.home) + item('#/dashboard', 'Dashboard', I.grid))
-      + item('#/inbox', 'Smart Inbox', I.inbox, pending ? '<span class="sbadge">' + pending + '</span>' : '')
+      + item('#/home', 'Home', I.grid)
+      + item('#/inbox', 'Inbox', I.inbox, pending ? '<span class="sbadge">' + pending + '</span>' : '')
       + item('#/planner', 'Planner', I.planner)
       + item('#/countries', 'Countries', I.globe)
       + '<span class="slabel">Collections</span>';
@@ -1344,8 +1313,7 @@
       h += '<button class="sitem small' + (route === r ? ' on' : '') + '" data-tab="' + r + '"><span class="sdot" style="background:' + col[1] + '"></span>'
         + '<span class="grow" dir="auto">' + esc(c.name) + '</span><span class="src">' + countIn(c.id) + '</span></button>';
     });
-    h += '<button class="sitem small' + (route === '#/c/inbox' ? ' on' : '') + '" data-tab="#/c/inbox"><span class="sdot" style="background:var(--line-2)"></span><span class="grow">Inbox</span><span class="src">' + countIn(null) + '</span></button>'
-      + '<button class="sitem small' + (route === '#/collections' ? ' on' : '') + '" data-tab="#/collections"><span class="sdot" style="background:transparent"></span><span class="grow">All collections…</span></button>';
+    h += '<button class="sitem small' + (route === '#/collections' ? ' on' : '') + '" data-tab="#/collections"><span class="sdot" style="background:transparent"></span><span class="grow">All collections…</span></button>';
     var acc = S.account || {};
     var status = !acc.available ? 'Sync not set up' : !acc.signedIn ? 'Not signed in' : acc.syncing ? 'Syncing…'
       : acc.error ? 'Sync paused' : acc.lastSync ? 'Synced ' + ago(acc.lastSync) : 'Waiting to sync';
@@ -1416,7 +1384,7 @@
         + (id === 'inbox' && pending ? '<span class="dot">' + (pending > 99 ? '99+' : pending) + '</span>' : '') + '</button>';
     }
     if (web) {
-      tabs.innerHTML = t('home', 'Dashboard', I.grid, '#/home') + t('inbox', 'Inbox', I.inbox, '#/inbox')
+      tabs.innerHTML = t('home', 'Home', I.grid, '#/home') + t('inbox', 'Inbox', I.inbox, '#/inbox')
         + t('planner', 'Planner', I.planner, '#/planner') + t('collections', 'Collections', I.folder, '#/collections');
       return;
     }
@@ -1427,47 +1395,6 @@
 
   // ------------------------------------------------------------------- Home
 
-  function viewHome() {
-    var name = S.settings.name || 'there';
-    var pending = inboxItems().length;
-    var h = '<div class="body">';
-    h += '<div class="row between"><h1 class="h1" dir="auto">Hi, ' + esc(name) + '</h1>'
-      + '<div class="row"><button class="avatar" style="background:var(--soft);color:var(--ink)" data-act="search" aria-label="Search">' + I.searchSm + '</button>'
-      + '<button class="avatar" data-act="settings" aria-label="Settings">' + esc(initials(name).charAt(0)) + '</button></div></div>';
-    if (!S.settings.hasKey) h += keyNotice();
-    h += '<button class="hero" data-tab="#/inbox"><div><p class="k">Smart Inbox</p><p class="v">'
-      + (pending ? pending + ' to review' : 'All caught up') + '</p></div><span class="btn">Review</span></button>';
-
-    var deadlines = upcomingDeadlines();
-    var upNext = plannerOrder();
-    if (upNext.length) {
-      h += '<div class="row between"><h3 class="h2">Up next</h3><button class="link" data-tab="#/planner">Open Planner</button></div>';
-      h += '<div class="dlist">' + upNext.slice(0, 3).map(upNextRow).join('') + '</div>';
-    }
-
-    // Empty collections stay in the Collections tab but are hidden here.
-    var cols = S.collections.filter(function (c) { return countIn(c.id) > 0; })
-      .sort(function (a, b) { return countIn(b.id) - countIn(a.id); }).slice(0, 4);
-    if (cols.length) {
-      h += '<div class="row between"><h3 class="h2">Collections</h3><button class="link" data-tab="#/collections">See all</button></div>';
-      h += '<div class="grid2">' + cols.map(function (c) {
-        var col = colorOf(c);
-        var n = countIn(c.id);
-        var due = deadlines.filter(function (l) { return l.collection_id === c.id; }).length;
-        return '<button class="card tap" data-go="#/c/' + c.id + '"><div class="tile" style="background:' + col[0] + ';color:' + col[1] + '">'
-          + esc(initials(c.name)) + '</div><p class="t clamp2" dir="auto">' + esc(c.name) + '</p><span class="src">'
-          + n + ' link' + (n === 1 ? '' : 's') + (due ? ' · ' + due + ' deadline' + (due === 1 ? '' : 's') : '') + '</span></button>';
-      }).join('') + '</div>';
-    }
-
-    var recent = S.links.filter(function (l) { return !l.archived; }).slice(0, 12);
-    h += '<div class="row between"><h3 class="h2">Recent</h3>' + (recent.length ? '<button class="link" data-tab="#/search">Search</button>' : '') + '</div>';
-    if (recent.length) h += recent.map(function (l) { return linkRow(l); }).join('');
-    else h += '<div class="card empty"><div class="big">' + I.link + '</div><p class="t">Save your first link</p>'
-      + '<p class="s">In any app, tap Share and choose SaveMind. Or tap + to paste a link.</p>'
-      + '<button class="btn pri" data-act="add">+ Add Link</button></div>';
-    return h + '</div>';
-  }
 
   function keyNotice() {
     return '<div class="notice"><p class="t">Connect ' + AI() + ' to analyze links</p>'
@@ -1477,15 +1404,23 @@
 
   // ------------------------------------------------------------------ Inbox
 
+  /** One Inbox: new links to review first, then links you left without a collection. */
   function viewInbox() {
     var items = inboxItems();
-    var h = '<div class="body"><div class="row between"><h1 class="h1">Smart Inbox</h1><span class="chip">' + items.length + ' pending</span></div>';
+    var unsorted = S.links.filter(function (l) { return l.reviewed && !l.archived && l.collection_id === null; });
+    var h = '<div class="body"><div class="row between"><h1 class="h1">Inbox</h1>' + (items.length ? '<span class="chip">' + items.length + ' to review</span>' : '') + '</div>';
     if (canAnalyze() && !S.settings.hasKey && items.length) h += keyNotice();
-    if (!items.length) {
+    if (!items.length && !unsorted.length) {
       return h + '<div class="empty"><div class="big">' + I.check + '</div><p class="t">All caught up</p>'
-        + '<p class="s">New links land here for a quick review of ' + AI() + '\'s brief, collection and action.</p></div></div>';
+        + '<p class="s">New links land here for a quick review of ' + AI() + '\'s brief and suggested collection.</p></div></div>';
     }
-    return h + items.map(inboxCard).join('') + '</div>';
+    if (items.length) h += items.map(inboxCard).join('');
+    else h += '<p class="s">Nothing new to review.</p>';
+    if (unsorted.length) {
+      h += '<div class="row between" style="margin-top:6px"><h3 class="h2">Without a collection</h3><span class="src">' + unsorted.length + '</span></div>'
+        + '<div class="col" style="gap:10px">' + unsorted.map(function (l) { return linkRow(l); }).join('') + '</div>';
+    }
+    return h + '</div>';
   }
 
   function inboxCard(l) {
@@ -1503,8 +1438,8 @@
       } else {
         h += '<div class="skel" style="width:92%"></div><div class="skel" style="width:70%"></div>';
       }
-      h += '<div class="row"><button class="btn sec flex1" data-act="move" data-id="' + l.id + '">Move</button>'
-        + '<button class="btn sec flex1" data-act="keep" data-id="' + l.id + '">Keep in Inbox</button></div>';
+      h += '<div class="row"><button class="btn sec flex1" data-act="move" data-id="' + l.id + '">Choose collection</button>'
+        + '<button class="btn sec flex1" data-act="keep" data-id="' + l.id + '">Leave in Inbox</button></div>';
       return h + '</div>';
     }
 
@@ -1513,31 +1448,29 @@
       h += '<p class="s">' + esc(l.error || 'Analysis failed.') + '</p>'
         + '<div class="row"><button class="btn sec flex1" data-act="context" data-id="' + l.id + '">Add context</button>'
         + '<button class="btn pri flex1" data-act="retry" data-id="' + l.id + '">Retry</button></div>'
-        + '<div class="row"><button class="btn ghost flex1" data-act="move" data-id="' + l.id + '">Move</button>'
-        + '<button class="btn ghost flex1" data-act="keep" data-id="' + l.id + '">Keep in Inbox</button></div>';
+        + '<div class="row"><button class="btn ghost flex1" data-act="move" data-id="' + l.id + '">Choose collection</button>'
+        + '<button class="btn ghost flex1" data-act="keep" data-id="' + l.id + '">Leave in Inbox</button></div>';
       return h + '</div>';
     }
     if (l.summary) h += '<p class="s" dir="auto">' + esc(l.summary) + '</p>';
     h += tagsHtml(l, false);
 
     var existing = collectionById(l.suggested_collection_id);
-    var primary;
     if (existing) {
       h += '<div class="sug"><span class="eyebrow">Suggested collection</span><div class="row between"><span class="t" dir="auto">'
-        + esc(existing.name) + '</span><span class="src">' + confidenceText(l) + '</span></div></div>';
-      primary = '<button class="btn pri flex14" data-act="accept" data-id="' + l.id + '">Accept</button>';
+        + esc(existing.name) + '</span><span class="src">' + confidenceText(l) + '</span></div></div>'
+        + '<div class="row"><button class="btn sec flex1" data-act="move" data-id="' + l.id + '">Change</button>'
+        + '<button class="btn pri flex1" data-act="accept" data-id="' + l.id + '">Accept</button></div>';
     } else if (l.suggested_new_name) {
       h += '<div class="sug"><span class="eyebrow">Suggested new collection</span><div class="row between"><span class="t" dir="auto">'
-        + esc(l.suggested_new_name) + '</span><span class="src">Needs your approval</span></div></div>';
-      primary = '<button class="btn pri flex14" data-act="accept" data-id="' + l.id + '">Create &amp; save</button>';
+        + esc(l.suggested_new_name) + '</span><span class="src">Needs your approval</span></div></div>'
+        + '<div class="row"><button class="btn sec flex1" data-act="move" data-id="' + l.id + '">Change</button>'
+        + '<button class="btn pri flex1" data-act="accept" data-id="' + l.id + '">Create &amp; save</button></div>';
     } else {
-      h += '<div class="sug muted"><span class="eyebrow" style="color:var(--muted-2)">No confident match</span><span class="s">Stays in Inbox unless you move it.</span></div>';
-      primary = '<button class="btn pri flex14" data-act="keep" data-id="' + l.id + '">Keep in Inbox</button>';
+      h += '<div class="sug muted"><span class="eyebrow" style="color:var(--muted-2)">No confident match</span><span class="s">Choose a collection, or leave it in the Inbox.</span></div>'
+        + '<div class="row"><button class="btn sec flex1" data-act="keep" data-id="' + l.id + '">Leave in Inbox</button>'
+        + '<button class="btn pri flex1" data-act="move" data-id="' + l.id + '">Choose collection</button></div>';
     }
-    h += '<div class="row between"><span class="lbl">Action</span><button class="chip proc" data-act="editAction" data-id="' + l.id + '">'
-      + (isWatch(actionText(l)) ? '▶ ' : '↗ ') + esc(actionText(l)) + '</button></div>';
-    h += '<div class="row"><button class="btn sec flex1" data-act="edit" data-id="' + l.id + '">Edit</button>'
-      + '<button class="btn sec flex1" data-act="move" data-id="' + l.id + '">Move</button>' + primary + '</div>';
     return h + '</div>';
   }
 
@@ -1647,7 +1580,8 @@
         : needsCountry(l) ? '<button class="chip" data-act="countries" data-id="' + l.id + '">+ Country</button>' : '')
       + (l.archived ? '<span class="chip">Archived</span>' : '') + '</div>';
 
-    if (isDone(l)) {
+    h += stageBlock(l);
+    if (isDone(l) && !isApplication(l)) {
       h += '<section class="doneband" aria-label="Completed"><span class="dmark">✓</span><div class="col grow" style="gap:2px"><span class="t">Completed</span>'
         + '<span class="src">' + esc(WEEKDAYS[new Date(l.completed_at).getDay()] + ', ' + shortDate(l.completed_at) + ' ' + new Date(l.completed_at).getFullYear()) + '</span></div>'
         + '<button class="btn sec" style="min-height:36px;padding:0 12px" data-act="uncomplete" data-id="' + l.id + '">Undo</button></section>';
@@ -1655,7 +1589,7 @@
     h += progressBlock(l);
     h += deadlineBlock(l);
     h += planSection(l);
-    if (!isDone(l) && (expectsDeadline(l) || hasDeadline(l))) {
+    if (!isDone(l) && !isApplication(l) && (expectsDeadline(l) || hasDeadline(l))) {
       h += '<button class="btn completebtn" data-act="complete" data-id="' + l.id + '">✓ Mark as completed</button>';
     }
 
@@ -1679,9 +1613,11 @@
       if (l.summary) h += '<div class="card"><span class="lbl">Previous brief</span><p class="s" dir="auto">' + esc(l.summary) + '</p></div>';
     } else {
       if (!l.reviewed) h += reviewBox(l);
+      var longBrief = (l.summary || '').length > 260 && !briefOpen[l.id];
       h += '<div class="card"><div class="row between"><span class="lbl">Brief by ' + aiOf(l) + '</span>'
         + (l.topic ? '<span class="src" dir="auto">' + esc(l.topic) + '</span>' : '') + '</div>'
-        + '<p class="s" style="font-size:14px;color:var(--ink-2)" dir="auto">' + esc(l.summary || 'No summary.') + '</p>'
+        + '<p class="s' + (longBrief ? ' clamp4' : '') + '" style="font-size:14px;color:var(--ink-2)" dir="auto">' + esc(l.summary || 'No summary.') + '</p>'
+        + (longBrief ? '<button class="link" style="text-align:start" data-act="briefMore" data-id="' + l.id + '">Read the full brief</button>' : '')
         + (refsRead(l) ? '<p class="src">Based on the saved link and ' + refsRead(l) + ' reference link' + (refsRead(l) === 1 ? '' : 's') + '.</p>'
           : l.source_level === 'PARTIAL' ? '<p class="src">Based on page metadata or shared text only. Open the original for full details.</p>' : '')
         + '</div>';
@@ -1691,7 +1627,7 @@
     h += tagsHtml(l, true);
 
     h += '<button class="card tap" data-act="notes" data-id="' + l.id + '"><span class="lbl">Notes</span>'
-      + (l.notes ? '<p class="s" dir="auto" style="white-space:pre-wrap">' + esc(l.notes) + '</p>' : '<p class="s">Add a note…</p>') + '</button>';
+      + (l.notes ? '<p class="s clamp4" dir="auto" style="white-space:pre-wrap">' + esc(l.notes) + '</p>' : '<p class="s">Add a note…</p>') + '</button>';
 
     if (l.shared_text) {
       h += '<div class="card"><span class="lbl">Shared with the link</span><p class="s clamp3" dir="auto" style="white-space:pre-wrap">' + esc(l.shared_text) + '</p></div>';
@@ -1706,6 +1642,28 @@
       + '<button class="btn pri big" style="flex:1" data-act="visit" data-id="' + l.id + '">'
       + (isWatch(actionText(l)) ? '▶ ' : '') + esc(actionText(l)) + (l.action_label ? ' · Open' : '') + '</button></div>';
     return h;
+  }
+
+  /** Where an application stands: interested, preparing, submitted, then the result. */
+  function stageBlock(l) {
+    if (!isApplication(l)) return '';
+    var cur = stageOf(l);
+    var idx = ['interested', 'preparing', 'submitted', 'accepted', 'rejected'].indexOf(cur);
+    var h = '<section class="stages" aria-label="Application stage"><div class="row between"><span class="dlabel">Application</span>'
+      + '<span class="src">' + (cur === 'submitted' ? 'Awaiting the result' : cur === 'accepted' ? 'Congratulations!' : cur === 'rejected' ? 'Closed' : 'Tap a stage to move it') + '</span></div>'
+      + '<div class="stagerow" role="group" aria-label="Stage">';
+    ['interested', 'preparing', 'submitted'].forEach(function (s, i) {
+      var cls = s === cur ? ' on' : i < Math.min(idx, 2) || idx > 2 ? ' past' : '';
+      h += '<button class="stg' + cls + '" data-act="stage" data-id="' + l.id + '" data-v="' + s + '" aria-pressed="' + (s === cur) + '">'
+        + '<span class="sdotn">' + (i < idx || (s === 'submitted' && idx >= 2) ? '✓' : i + 1) + '</span>' + esc(stageName(s)) + '</button>';
+    });
+    h += '</div>';
+    if (idx >= 2) {
+      h += '<div class="row" style="gap:8px"><span class="src" style="flex:none">Result</span>'
+        + '<button class="stg res acc' + (cur === 'accepted' ? ' on' : '') + '" data-act="stage" data-id="' + l.id + '" data-v="' + (cur === 'accepted' ? 'submitted' : 'accepted') + '" aria-pressed="' + (cur === 'accepted') + '">★ Accepted</button>'
+        + '<button class="stg res rej' + (cur === 'rejected' ? ' on' : '') + '" data-act="stage" data-id="' + l.id + '" data-v="' + (cur === 'rejected' ? 'submitted' : 'rejected') + '" aria-pressed="' + (cur === 'rejected') + '">Not accepted</button></div>';
+    }
+    return h + '</section>';
   }
 
   function reviewBox(l) {
@@ -1732,7 +1690,7 @@
       + '<button role="tab" aria-selected="' + (collMode === 'countries') + '" class="' + (collMode === 'countries' ? 'on' : '') + '" data-act="collMode" data-v="countries">Countries</button></div>';
     if (collMode === 'countries') return h + viewCountriesList() + '</div>';
     var inboxCount = countIn(null);
-    h += '<button class="card rowcard tap" data-go="#/c/inbox"><div class="thumb" style="font-size:15px">IN</div><div class="col grow"><p class="t">Inbox</p><span class="src">Uncategorized · ' + inboxCount + '</span></div></button>';
+    h += '<button class="card rowcard tap" data-tab="#/inbox"><div class="thumb" style="font-size:15px">IN</div><div class="col grow"><p class="t">Inbox</p><span class="src">Without a collection · ' + inboxCount + '</span></div></button>';
     S.collections.forEach(function (c) {
       var col = colorOf(c);
       var n = countIn(c.id);
@@ -1794,9 +1752,11 @@
     var counts = {};
     S.links.forEach(function (l) { var s = siteOf(l); counts[s] = (counts[s] || 0) + 1; });
     var sources = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 4);
-    var f = [['all', 'All'], ['deadline', 'Deadlines'], ['fav', 'Favorites']];
+    var f = [['all', 'All'], ['open', 'Open'], ['deadline', 'Deadlines'], ['fav', 'Favorites'],
+      ['stage:preparing', 'Preparing'], ['stage:submitted', 'Awaiting result'], ['stage:accepted', 'Accepted'], ['stage:rejected', 'Not accepted'], ['done', 'Completed']];
     sources.forEach(function (s) { f.push(['src:' + s, s]); });
-    f.push(['st:analyzed', 'Analyzed'], ['st:partial', 'Partial'], ['st:pending', 'Processing'], ['st:failed', 'Failed'], ['archived', 'Archived']);
+    if (S.links.some(function (l) { return l.status === 'failed'; })) f.push(['st:failed', 'Failed']);
+    f.push(['archived', 'Archived']);
     return f;
   }
 
@@ -1820,9 +1780,9 @@
       if (f === 'deadline' && !hasDeadline(l)) return false;
       if (f === 'archived' && !l.archived) return false;
       if (f.indexOf('src:') === 0 && siteOf(l) !== f.slice(4)) return false;
-      if (f === 'st:analyzed' && l.status !== 'analyzed') return false;
-      if (f === 'st:partial' && l.status !== 'partial') return false;
-      if (f === 'st:pending' && l.status !== 'queued' && l.status !== 'processing' && !isAgentWait(l)) return false;
+      if (f === 'open' && (l.archived || !isOpen(l))) return false;
+      if (f === 'done' && !isDone(l)) return false;
+      if (f.indexOf('stage:') === 0 && (!isApplication(l) || stageOf(l) !== f.slice(6))) return false;
       if (f === 'st:failed' && l.status !== 'failed') return false;
       if (!terms.length) return true;
       var col = collectionById(l.collection_id);
@@ -1834,7 +1794,7 @@
     var h = '<span class="src">' + list.length + ' result' + (list.length === 1 ? '' : 's') + '</span>';
     h += list.slice(0, 200).map(function (l) {
       var c = '<div class="card" style="gap:8px"><button style="all:unset;display:flex;flex-direction:column;gap:6px;cursor:pointer" data-act="open" data-id="' + l.id + '">'
-        + '<div class="row between" style="width:100%"><span class="src">' + esc(domainOf(l.url)) + '</span>' + levelChip(l) + '</div>'
+        + '<div class="row between" style="width:100%"><span class="src">' + esc(domainOf(l.url)) + '</span>' + (levelChip(l) || stageChip(l)) + '</div>'
         + '<p class="t" dir="auto">' + esc(titleOf(l)) + '</p>';
       if (l.summary && l.status !== 'failed') c += '<p class="s clamp2" dir="auto">' + esc(l.summary) + '</p>';
       if (hasDeadline(l)) {
@@ -1871,66 +1831,68 @@
         return '<button class="' + (pv.id === p.id ? 'on' : '') + '" data-act="provider" data-v="' + p.id + '">' + esc(p.name) + (keyed && pv.id !== p.id ? ' ✓' : '') + '</button>';
       }).join('') + '</div><span class="src">' + esc(pv.name) + ' by ' + esc(pv.by) + '. ' + esc(pv.cost) + ' Keys are kept separately for each service, so you can switch back at any time.</span></div>';
     if (pv.id === 'agent') {
-      var waiting = S.links.filter(function (l) { return l.status === 'agent_wait'; }).length;
-      h += '<div class="item"><div class="row between"><span class="lbl">Agent key</span>'
-        + (waiting ? '<span class="src">' + waiting + ' link' + (waiting === 1 ? '' : 's') + ' waiting</span>' : '<span class="ok">Nothing waiting</span>') + '</div>'
-        + '<span class="s">Your scheduled Claude task uses this key to read links waiting for analysis and write their briefs. It can see nothing else. '
-        + 'Creating a new key replaces the old one.</span>';
-      if (!(S.account || {}).signedIn) {
-        h += '<p class="bad">Sign in to your SaveMind account above first: the task reaches your links through sync.</p>';
-      } else if (agentKeyShown) {
-        h += '<div class="keybox" dir="ltr">' + esc(agentKeyShown) + '</div>'
-          + '<div class="row"><button class="btn pri flex1" data-act="copyAgentKey">Copy key</button><button class="btn sec flex1" data-act="agentKey">New key</button></div>'
-          + '<p class="src">Shown once. Save it in your Claude Code cloud environment as a network secret for ' + esc('cxnyhdphmfzsylnwadxp.supabase.co') + ', header x-agent-token, no prefix.</p>';
-      } else {
-        h += '<button class="btn pri" data-act="agentKey">Create agent key</button>';
-      }
-      h += '<span id="keyResult" class="src"></span>'
-        + '<button class="link" style="text-align:start" data-act="getKey">How to set up the scheduled task ↗</button></div>'
-        + '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Open Claude after saving</span>'
+      h += '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Open Claude after saving</span>'
         + '<span class="s">Each new link opens a Claude chat that analyzes it at once through your SaveMind connector, instead of waiting for the hourly task.</span></div>'
         + '<button class="switch' + (st.autoClaude ? ' on' : '') + '" data-act="toggleAutoClaude" aria-label="Open Claude after saving"></button></div></div>';
-    } else {
-    h += '<div class="item">';
-    h += '<div class="row between"><span class="lbl">' + esc(pv.name) + ' API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
-    if (st.hasKey) h += '<span class="src">Saved key ' + esc(st.keyHint) + ', encrypted on this ' + deviceWord() + '. It is never synced.</span>';
-    h += '<input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (st.hasKey ? 'Paste a new key to replace it' : esc(pv.ph)) + '">';
-    h += '<div class="row"><button class="btn pri flex1" data-act="saveKey">Save key</button>'
-      + (st.hasKey ? '<button class="btn sec flex1" data-act="testKey">Test</button><button class="btn danger" data-act="removeKey">Remove</button>' : '') + '</div>';
-    h += '<span id="keyResult" class="src"></span>';
-    h += '<button class="link" style="text-align:start" data-act="getKey">Get a key at ' + esc(pv.site) + ' ↗</button></div>';
+    } else if (!st.hasKey) {
+      h += apiKeyItem(st, pv);
     }
-
-    if (pv.id === 'agent') {
-      // No model to choose: the scheduled task runs on the model of your Claude plan.
-    } else if (pv.id === 'claude') {
-      h += '<div class="item"><span class="lbl">Model</span>' + MODELS.map(function (m) {
-        return '<button class="radio' + (st.model === m.id ? ' on' : '') + '" data-model="' + m.id + '"><span class="ring"></span><span class="col"><span class="t">' + esc(m.name)
-          + '</span><span class="s">' + esc(m.desc) + ' $' + m.price[0] + ' / $' + m.price[1] + ' per million input/output tokens.</span></span></button>';
-      }).join('') + '</div>';
-    } else {
-      var choices = modelChoices[pv.id] || [];
-      h += '<div class="item"><label class="lbl" for="setModel">Model</label>';
-      if (choices.length) {
-        h += '<select id="setModel" class="inp">' + (choices.indexOf(st.model) < 0 ? '<option value="' + esc(st.model) + '" selected>' + esc(st.model) + ' (not in this key\'s list)</option>' : '')
-          + choices.map(function (m) { return '<option value="' + esc(m) + '"' + (m === st.model ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') + '</select>';
-      } else {
-        h += '<input id="setModel" class="inp" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(st.model) + '">';
-      }
-      h += '<span class="src">' + (choices.length ? 'The models this key can use.' : 'Press Test to list the models your key can use, or type a model name.') + '</span></div>';
-    }
-
-    h += '<div class="item"><span class="lbl">Brief language</span><div class="seg">'
-      + [['auto', 'Match source'], ['en', 'English'], ['ar', 'العربية']].map(function (o) {
-        return '<button class="' + (st.lang === o[0] ? 'on' : '') + '" data-lang="' + o[0] + '">' + o[1] + '</button>';
-      }).join('') + '</div></div>';
-
-    h += '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Auto-file strong matches</span>'
-      + '<span class="s">File links into an existing collection without review when ' + esc(AI()) + ' is confident. New collections always need your approval.</span></div>'
-      + '<button class="switch' + (st.autoFile ? ' on' : '') + '" data-act="toggleAuto" aria-label="Auto-file strong matches"></button></div></div>';
     h += '</div>';
 
-    h += '<h3 class="h2">Usage</h3><div class="group"><div class="item" id="stats"><span class="s">Loading…</span></div></div>';
+    h += '<button class="donehead adv" data-act="advToggle" aria-expanded="' + advOpen + '"><span class="chev' + (advOpen ? ' open' : '') + '">' + I.chevron + '</span>'
+      + '<span class="grow">Advanced settings</span><span class="src">Keys, model, language, usage</span></button>';
+    if (advOpen) {
+      h += '<div class="group">';
+      if (pv.id === 'agent') {
+        var waiting = S.links.filter(function (l) { return l.status === 'agent_wait'; }).length;
+        h += '<div class="item"><div class="row between"><span class="lbl">Agent key</span>'
+          + (waiting ? '<span class="src">' + waiting + ' link' + (waiting === 1 ? '' : 's') + ' waiting</span>' : '<span class="ok">Nothing waiting</span>') + '</div>'
+          + '<span class="s">Your scheduled Claude task uses this key to read links waiting for analysis and write their briefs. It can see nothing else. '
+          + 'Creating a new key replaces the old one.</span>';
+        if (!(S.account || {}).signedIn) {
+          h += '<p class="bad">Sign in to your SaveMind account above first: the task reaches your links through sync.</p>';
+        } else if (agentKeyShown) {
+          h += '<div class="keybox" dir="ltr">' + esc(agentKeyShown) + '</div>'
+            + '<div class="row"><button class="btn pri flex1" data-act="copyAgentKey">Copy key</button><button class="btn sec flex1" data-act="agentKey">New key</button></div>'
+            + '<p class="src">Shown once. Save it in your Claude Code cloud environment as a network secret for ' + esc('cxnyhdphmfzsylnwadxp.supabase.co') + ', header x-agent-token, no prefix.</p>';
+        } else {
+          h += '<button class="btn pri" data-act="agentKey">Create agent key</button>';
+        }
+        h += '<span id="keyResult" class="src"></span>'
+          + '<button class="link" style="text-align:start" data-act="getKey">How to set up the scheduled task ↗</button></div>';
+      } else if (st.hasKey) {
+        h += apiKeyItem(st, pv);
+      }
+      if (pv.id === 'agent') {
+        // No model to choose: the scheduled task runs on the model of your Claude plan.
+      } else if (pv.id === 'claude') {
+        h += '<div class="item"><span class="lbl">Model</span>' + MODELS.map(function (m) {
+          return '<button class="radio' + (st.model === m.id ? ' on' : '') + '" data-model="' + m.id + '"><span class="ring"></span><span class="col"><span class="t">' + esc(m.name)
+            + '</span><span class="s">' + esc(m.desc) + ' $' + m.price[0] + ' / $' + m.price[1] + ' per million input/output tokens.</span></span></button>';
+        }).join('') + '</div>';
+      } else {
+        var choices = modelChoices[pv.id] || [];
+        h += '<div class="item"><label class="lbl" for="setModel">Model</label>';
+        if (choices.length) {
+          h += '<select id="setModel" class="inp">' + (choices.indexOf(st.model) < 0 ? '<option value="' + esc(st.model) + '" selected>' + esc(st.model) + ' (not in this key\'s list)</option>' : '')
+            + choices.map(function (m) { return '<option value="' + esc(m) + '"' + (m === st.model ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') + '</select>';
+        } else {
+          h += '<input id="setModel" class="inp" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(st.model) + '">';
+        }
+        h += '<span class="src">' + (choices.length ? 'The models this key can use.' : 'Press Test to list the models your key can use, or type a model name.') + '</span></div>';
+      }
+
+      h += '<div class="item"><span class="lbl">Brief language</span><div class="seg">'
+        + [['auto', 'Match source'], ['en', 'English'], ['ar', 'العربية']].map(function (o) {
+          return '<button class="' + (st.lang === o[0] ? 'on' : '') + '" data-lang="' + o[0] + '">' + o[1] + '</button>';
+        }).join('') + '</div></div>';
+
+      h += '<div class="item"><div class="row between"><div class="col grow"><span class="lbl">Auto-file strong matches</span>'
+        + '<span class="s">File links into an existing collection without review when ' + esc(AI()) + ' is confident. New collections always need your approval.</span></div>'
+        + '<button class="switch' + (st.autoFile ? ' on' : '') + '" data-act="toggleAuto" aria-label="Auto-file strong matches"></button></div></div>';
+      h += '</div>';
+      h += '<h3 class="h2">Usage</h3><div class="group"><div class="item" id="stats"><span class="s">Loading…</span></div></div>';
+    }
 
     h += '<h3 class="h2">Privacy &amp; data</h3><div class="group"><div class="item"><p class="s">'
       + 'Your links, notes and collections are stored on this ' + deviceWord()
@@ -1945,6 +1907,19 @@
 
     h += '<p class="src" style="text-align:center">SaveMind ' + esc(S.version || '') + ' · Built to the SaveMind PRD v1.0</p>';
     return h + '</div>';
+  }
+
+  function apiKeyItem(st, pv) {
+    var h = '';
+    h += '<div class="item">';
+    h += '<div class="row between"><span class="lbl">' + esc(pv.name) + ' API key</span>' + (st.hasKey ? '<span class="ok">Connected</span>' : '<span class="bad">Not connected</span>') + '</div>';
+    if (st.hasKey) h += '<span class="src">Saved key ' + esc(st.keyHint) + ', encrypted on this ' + deviceWord() + '. It is never synced.</span>';
+    h += '<input id="setKey" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (st.hasKey ? 'Paste a new key to replace it' : esc(pv.ph)) + '">';
+    h += '<div class="row"><button class="btn pri flex1" data-act="saveKey">Save key</button>'
+      + (st.hasKey ? '<button class="btn sec flex1" data-act="testKey">Test</button><button class="btn danger" data-act="removeKey">Remove</button>' : '') + '</div>';
+    h += '<span id="keyResult" class="src"></span>';
+    h += '<button class="link" style="text-align:start" data-act="getKey">Get a key at ' + esc(pv.site) + ' ↗</button></div>';
+    return h;
   }
 
   function webSettingsTail() {
@@ -2214,7 +2189,7 @@
       + '<button class="opt" data-act="share" data-id="' + id + '">Share link</button>'
       + '<button class="opt" data-act="copy" data-id="' + id + '">Copy link</button>'
       + (canAnalyze() ? '<button class="opt" data-act="retry" data-id="' + id + '">Analyze again</button>' : '')
-      + (expectsDeadline(l) || hasDeadline(l) ? '<button class="opt" data-act="' + (isDone(l) ? 'uncomplete' : 'complete') + '" data-id="' + id + '">' + (isDone(l) ? 'Mark as not completed' : 'Mark as completed') + '</button>' : '')
+      + (!isApplication(l) && (expectsDeadline(l) || hasDeadline(l)) ? '<button class="opt" data-act="' + (isDone(l) ? 'uncomplete' : 'complete') + '" data-id="' + id + '">' + (isDone(l) ? 'Mark as not completed' : 'Mark as completed') + '</button>' : '')
       + '<button class="opt" data-act="archive" data-id="' + id + '">' + (l.archived ? 'Unarchive' : 'Archive') + '</button>'
       + '<button class="opt red" data-act="delete" data-id="' + id + '">Delete</button></div>');
   }
@@ -2365,6 +2340,21 @@
         toast('Back to the suggested order');
         break;
       case 'doneToggle': { var dk = el.getAttribute('data-v'); doneOpen[dk] = !doneOpen[dk]; render(false); break; }
+      case 'stage': {
+        if (!l) break;
+        var sv = el.getAttribute('data-v');
+        var wasDone = isDone(l);
+        SM.updateLink(id, JSON.stringify({ stage: sv }));
+        l.stage = sv;
+        l.completed_at = DONE_STAGES.indexOf(sv) >= 0 ? (l.completed_at || Date.now()) : null;
+        render(false);
+        toast(sv === 'submitted' ? (wasDone ? 'Back to awaiting the result' : 'Submitted. It leaves the Planner and its reminders stop.')
+          : sv === 'accepted' ? 'Accepted. Well done!' : sv === 'rejected' ? 'Marked as not accepted' : 'Stage: ' + stageName(sv));
+        break;
+      }
+      case 'stageFilter': searchState.filter = 'stage:' + el.getAttribute('data-v'); searchState.q = ''; goTab('#/search'); break;
+      case 'briefMore': briefOpen[id] = true; render(false); break;
+      case 'advToggle': advOpen = !advOpen; render(false); break;
       case 'complete': case 'uncomplete': {
         if (!l) break;
         var on = act === 'complete';
@@ -2437,18 +2427,7 @@
         });
         break;
       case 'planToggle': planOpen[id] = !planOpen[id]; render(false); break;
-      case 'planReanalyze':
-        confirmSheet('Analyze these opportunities?', AI() + ' reads each one again to estimate the work and list the preparation steps. Each costs one analysis. Deadlines and steps you set yourself are kept.', 'Analyze', function () {
-          var n = SM.reanalyzeMissingPlans();
-          toast(n ? 'Analyzing ' + n + ' opportunit' + (n === 1 ? 'y' : 'ies') : 'Nothing to analyze');
-        });
-        break;
-      case 'editEffort':
-        promptSheet({ title: 'Work needed', hint: 'How many working days do you need to prepare this application?', value: l && l.effort_days ? String(l.effort_days) : '', placeholder: 'Days, e.g. 3', ok: 'Save' }, function (v) {
-          var n = parseInt(v, 10);
-          if (n >= 1 && n <= 60) SM.setEffort(id, n); else toast('Enter a number of days from 1 to 60');
-        });
-        break;
+
       case 'stepToggle': case 'stepRemove': {
         if (!l) break;
         var i = Number(el.getAttribute('data-i'));

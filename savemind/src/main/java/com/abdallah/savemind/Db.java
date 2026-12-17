@@ -38,7 +38,7 @@ final class Db extends SQLiteOpenHelper {
             "tags_locked", "action_locked", "page_title", "deadline_at", "deadline_has_time",
             "deadline_source", "deadline_locked", "remind_days", "reminded", "effort_days",
             "effort_locked", "steps", "steps_locked", "uid", "origin", "dirty", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output", "stage"
     };
 
     /** Link fields shared with other devices (plus "collection" and "suggested_collection" uids). */
@@ -49,7 +49,7 @@ final class Db extends SQLiteOpenHelper {
             "site_name", "image_url", "analyzed_at", "title_locked", "tags_locked", "action_locked",
             "deadline_at", "deadline_has_time", "deadline_source", "deadline_locked", "remind_days",
             "effort_days", "effort_locked", "steps", "steps_locked", "origin", "countries",
-            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output"
+            "countries_locked", "ref_links", "progress", "progress_at", "completed_at", "plan_rank", "ai_by", "agent_input", "agent_output", "stage"
     };
 
     /** Columns that never come from a backup file or another device as-is. */
@@ -66,7 +66,7 @@ final class Db extends SQLiteOpenHelper {
     private final Context app;
 
     private Db(Context context) {
-        super(context, "savemind.db", null, 11);
+        super(context, "savemind.db", null, 12);
         app = context;
     }
 
@@ -131,6 +131,7 @@ final class Db extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
         db.execSQL("ALTER TABLE links ADD COLUMN ai_by TEXT");
         addAgentColumns(db);
+        db.execSQL("ALTER TABLE links ADD COLUMN stage TEXT");
         db.execSQL("CREATE INDEX idx_links_norm ON links(normalized_url)");
         db.execSQL("CREATE INDEX idx_links_status ON links(status)");
         db.execSQL("CREATE TABLE analysis_runs ("
@@ -158,7 +159,9 @@ final class Db extends SQLiteOpenHelper {
         if (oldVersion < 9) db.execSQL("ALTER TABLE links ADD COLUMN plan_rank REAL");
         if (oldVersion < 10) db.execSQL("ALTER TABLE links ADD COLUMN ai_by TEXT");
         if (oldVersion < 11) addAgentColumns(db);
-        if (oldVersion < 11) {
+        // Version 12: the application stage (interested, preparing, submitted, accepted, rejected).
+        if (oldVersion < 12) db.execSQL("ALTER TABLE links ADD COLUMN stage TEXT");
+        if (oldVersion < 12) {
             // Fields added since (such as progress) may have been skipped by an older version of
             // the app when it downloaded them. Download everything once more and let the server's
             // copy of unchanged links replace the local one.
