@@ -347,17 +347,48 @@
       return h + homeTail() + '</div>';
     }
 
-    h += '<section class="kpis" aria-label="Summary">'
-      + kpi('Open opportunities', String(open.length), nCountries ? 'across ' + nCountries + ' countr' + (nCountries === 1 ? 'y' : 'ies') : 'no countries yet')
-      + kpi('Closing this week', String(soon.length), soon.length ? 'next: ' + titleOf(soon[0]) + ', ' + relDay(soon[0]) : 'nothing this week', soon.length ? 'var(--red)' : '')
-      + kpi('Awaiting result', String(waitingN), acceptedN ? acceptedN + ' accepted so far' : 'applications you have submitted')
-      + '<div class="kpi"><span class="kl">Preparation steps done</span><span class="kv">' + stepsDone + ' <small>of ' + stepsTotal + '</small></span>'
-      + '<div class="pbar" style="flex:none;width:100%"><div style="width:' + (stepsTotal ? Math.round(100 * stepsDone / stepsTotal) : 0) + '%"></div></div></div>'
+    var prepN = apps.filter(function (l) { return stageOf(l) === 'preparing'; }).length;
+    var interN = apps.filter(function (l) { return stageOf(l) === 'interested' && isOpen(l); }).length;
+    h += '<section class="kpis k3" aria-label="Summary">'
+      + kpiBtn('data-tab="#/planner"', 'Closing this week', String(soon.length), soon.length ? 'next: ' + titleOf(soon[0]) + ', ' + relDay(soon[0]) : 'nothing closes this week', soon.length ? 'var(--red)' : '', 'urgent')
+      + kpiBtn('data-act="stageFilter" data-v="submitted"', 'Awaiting result', String(waitingN), acceptedN ? 'submitted · ' + acceptedN + ' accepted so far' : 'submitted, no answer yet', '', 'wait')
+      + kpiBtn('data-act="stageFilter" data-v="preparing"', 'In preparation', String(prepN), interN ? interN + ' more you are interested in, not started' : 'you are working on these', '', 'prep')
       + '</section>';
 
+    h += favoritesCard();
     h += '<div class="dgrid">' + upNextCard() + calendarCard() + '</div>';
     h += '<div class="dgrid">' + pipelineCard(apps) + countryCard(countries) + '</div>';
     return h + homeTail() + '</div>';
+  }
+
+  function kpiBtn(attrs, label, value, sub, color, kind) {
+    return '<button class="kpi kbtn ' + kind + '" ' + attrs + '><span class="kl">' + esc(label) + '</span><span class="kv"' + (color ? ' style="color:' + color + '"' : '') + '>' + esc(value) + '</span>'
+      + '<span class="src clamp2" dir="auto">' + esc(sub) + '</span></button>';
+  }
+
+  /** Favorite links as cards, each with the last "Where I am" note. */
+  function favoritesCard() {
+    var favs = S.links.filter(function (l) { return l.favorite && !l.archived; }).sort(function (a, b) {
+      var ad = isDone(a), bd = isDone(b);
+      if (ad !== bd) return ad ? 1 : -1;
+      var ah = hasDeadline(a) && !ad, bh = hasDeadline(b) && !bd;
+      if (ah !== bh) return ah ? -1 : 1;
+      return ah ? a.deadline_at - b.deadline_at : (b.progress_at || b.saved_at) - (a.progress_at || a.saved_at);
+    });
+    if (!favs.length) return '';
+    var h = '<section aria-label="Favorites" class="col" style="gap:10px"><div class="row between"><h2 class="h2">' + I.heartOn + ' Favorites</h2>'
+      + '<button class="link" data-go="#/c/fav">See all ' + favs.length + '</button></div><div class="favgrid">';
+    h += favs.slice(0, desk ? 6 : 4).map(function (l) {
+      return '<button class="card favcard tap" data-act="open" data-id="' + l.id + '"><div class="row" style="gap:12px;align-items:flex-start">'
+        + (hasDeadline(l) ? dateTile(l, false) : thumb(l))
+        + '<div class="col grow" style="gap:4px;min-width:0"><p class="t clamp2" dir="auto">' + esc(titleOf(l)) + '</p>'
+        + '<div class="row wrap" style="gap:6px">' + (stageChip(l) || '') + (hasDeadline(l) && !isDone(l) ? '<span class="src">Closes ' + esc(shortDate(l.deadline_at)) + ' · ' + relDay(l) + '</span>' : '') + '</div></div></div>'
+        + (l.progress
+          ? '<p class="favnote" dir="auto"><span class="favwhen">' + I.pin + 'Last update · ' + esc(ago(l.progress_at || l.updated_at)) + '</span><span class="clamp2">' + esc(l.progress) + '</span></p>'
+          : '<p class="favnote empty"><span class="favwhen">' + I.pin + 'No update written yet</span></p>')
+        + '</button>';
+    }).join('');
+    return h + '</div></section>';
   }
 
   /** Collections and recent links, under the dashboard on Home. */
