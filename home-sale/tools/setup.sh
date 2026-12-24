@@ -5,6 +5,8 @@ set -euo pipefail
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 chmod 700 "$WORK"
+# مجلد npm مؤقت، لأن المجلد الأصلي على بعض الأجهزة مملوك لـ root ويوقف التنزيل
+export npm_config_cache="$WORK/npm" npm_config_update_notifier=false
 
 if ! command -v npx >/dev/null || [ "$(node -p 'parseInt(process.versions.node)')" -lt 20 ]; then
   echo "تنزيل Node بشكل مؤقت..."
