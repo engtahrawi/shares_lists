@@ -1,0 +1,61 @@
+const fs=require('fs'),vm=require('vm'),http=require('http'),{chromium}=require('playwright'),assert=require('assert');
+// اختبار كامل بمحاكاة خدمات جوجل. التشغيل: node home-sale/tools/test.js (يحتاج playwright)
+const os=require('os'),path=require('path');const D=path.join(__dirname,'..')+'/',S=fs.mkdtempSync(path.join(os.tmpdir(),'home-sale-'));
+const props={},cache={},files={};let rows=[];
+let n=0;
+const mk=b=>{const id='photoid_0000'+(++n);files[id]=b;return{getId:()=>id,setSharing(){},setTrashed(){delete files[id]}}};
+const ctx={console,PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{assert(typeof v==='string'&&Buffer.byteLength(v)<9000);props[k]=v},getProperties:()=>({...props}),deleteProperty:k=>delete props[k]})},
+CacheService:{getScriptCache:()=>({get:k=>cache[k]??null,put:(k,v)=>cache[k]=v})},LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
+Drive:{Files:{create:(m,b)=>{if(!b){assert(/folder/.test(m.mimeType));return{id:'F'}}assert.deepEqual([...m.parents],['F']);return{id:mk(b.b).getId()}},update:(m,id)=>{assert(m.trashed);delete files[id]}},Permissions:{create:(p,id)=>assert(p.type==='anyone'&&files[id])}},
+Utilities:{newBlob:(b,t,n)=>({b,getName:()=>n}),base64Decode:s=>Buffer.from(s,'base64'),formatDate:()=>'2026-12-24 10:00'},ScriptApp:{getService:()=>({getUrl:()=>'http://localhost:8123/'})},
+HtmlService:{createTemplateFromFile:f=>{const t={evaluate:()=>{const o={h:fs.readFileSync(D+f+'.html','utf8').replace('<?!= data ?>',()=>t.data),setTitle:()=>o,addMetaTag:(a,b)=>(o.h=o.h.replace('<head>',`<head><meta name="${a}" content="${b}">`),o)};return o}};return t}}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(D+'Code.gs','utf8'),ctx);
+assert.throws(()=>ctx.adminLoad('CHANGE-ME'));vm.runInContext("ADMIN_PASSWORD='testpass99'",ctx);
+for(const f of Object.keys(ctx).filter(k=>/^admin/.test(k)))assert.throws(()=>ctx[f]('bad',{}),/كلمة السر/,f);
+assert.equal(ctx.normalizePhone_('٠٥٩٩١٢٣٤٥٦'),'970599123456');assert.equal(ctx.normalizePhone_('+972 59-912-3456'),'972599123456');assert.equal(ctx.normalizePhone_('123'),'');
+http.createServer((q,r)=>{const u=new URL(q.url,'http://x');r.setHeader('content-type','text/html;charset=utf-8');r.end(ctx.doGet({parameter:Object.fromEntries(u.searchParams)}).h)}).listen(8123);
+(async()=>{const b=await chromium.launch();const c=await b.newContext({viewport:{width:375,height:760},isMobile:true,hasTouch:true});
+await c.exposeFunction('__gas',(f,a)=>{try{return{v:ctx[f](...a)}}catch(e){return{e:e.message}}});
+await c.addInitScript(()=>{const mk=(ok,bad)=>new Proxy({},{get:(_,k)=>k==='withSuccessHandler'?f=>mk(f,bad):k==='withFailureHandler'?f=>mk(ok,f):(...a)=>{__gas(k,a).then(r=>r.e?bad(new Error(r.e)):ok(r.v))}});window.google={script:{run:mk()}}});
+await c.route(/googleusercontent|drive.google/,r=>{const id=r.request().url().match(/photoid_\d+/)[0];return files[id]?r.fulfill({contentType:'image/jpeg',body:files[id]}):r.fulfill({status:404})});
+await c.route(/fonts\.googleapis/,r=>r.abort());
+const p=await c.newPage();p.setDefaultTimeout(5000);global.P=p;const errs=[];p.on('pageerror',e=>errs.push(e.message));
+// sample photos
+const pic=async(col,t)=>{await p.setContent(`<body style="margin:0;background:${col};font:90px sans-serif;display:grid;place-items:center;height:100vh">${t}`);return p.screenshot()};
+const A=await pic('#c98','صورة 1'),B=await pic('#89c','صورة 2');
+await p.goto('http://localhost:8123/');assert(await p.getByText('لا توجد أغراض').isVisible());
+assert(await p.locator('#top.bare').count());assert(!await p.locator('[data-wa]').first().isVisible());await p.goto('http://localhost:8123/?p=admin');
+await p.fill('#pw','wrong');await p.click('#login button');await p.waitForSelector('#msg.bad');
+await p.fill('#pw','testpass99');await p.click('#login button');await p.waitForSelector('#app:not([hidden])');
+await p.fill('[name=whatsapp]','0599123456');await p.fill('[name=intro]','الدفع عند الاستلام.');await p.fill('[name=area]','غزة، الرمال');await p.click('#settings button');await p.getByText('تم حفظ الإعدادات').waitFor();
+const add=async(nm,d,o,pr,ph)=>{const f=[...ph].map((x,i)=>({name:i+'.png',mimeType:'image/png',buffer:x}));if(f.length){await p.setInputFiles('#files',f);await p.waitForFunction(k=>document.querySelectorAll('#thumbs .thumb').length===k,f.length)}
+await p.fill('[name=name]',nm);await p.fill('[name=description]',d);await p.fill('[name=oldPrice]',o);await p.fill('[name=price]',pr);const t=+await p.textContent('#total');await p.click('#save');await p.waitForFunction(k=>+document.querySelector('#total').textContent===k,t+1);await p.waitForFunction(()=>!document.querySelector('#app').inert)};
+const F=()=>B;await add('طاولة </script><b>سفرة','خشب زان مع 6 كراسي، حالة ممتازة','٦٠٠','٤٠٠',[F('sofa'),F('dining')]);
+await add('غسالة','تعمل بشكل ممتاز','','1,250.5',[F('curtains'),F('rug')]);
+await add('مكتب','','200','150',[]);
+await p.fill('[name=name]','x');await p.fill('[name=oldPrice]','5');await p.fill('[name=price]','9');await p.click('#save');await p.getByText('أعلى من السعر').waitFor();await p.waitForFunction(()=>!document.querySelector('#app').inert);
+await p.locator('.item select').nth(0).selectOption('sold');await p.getByText('تم تغيير الحالة').waitFor();
+await p.locator('.item select').nth(1).selectOption('reserved');await p.waitForTimeout(200);
+await p.screenshot({path:S+'/admin.png',fullPage:true});
+await p.waitForFunction(()=>document.querySelector('#msg').hidden);
+const live=()=>p.waitForFunction(()=>!document.querySelector('#app').inert);fs.writeFileSync(S+'/a.png',A);const I=()=>S+'/a.png';
+await p.setInputFiles('#bannerFiles',[I('house'),I('salon'),I('majlis')]);await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===3);await live();
+const B0=JSON.parse(props.banner);await p.locator('#banner .thumb').nth(2).getByText('قدّمها').click();await live();assert.deepEqual(JSON.parse(props.banner),[B0[0],B0[2],B0[1]]);
+await p.setInputFiles('#bannerFiles',[I('sofa')]);await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===4);await live();const dead=JSON.parse(props.banner)[3];
+await p.locator('#banner .thumb').nth(3).locator('button').last().click();await p.locator('#banner .thumb').nth(3).locator('button').last().click();await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===3);await live();assert(!files[dead]);
+await p.screenshot({path:S+'/admin.png',fullPage:true});
+// edit: drop first photo
+await p.locator('.item').nth(2).getByText('تعديل').click();await p.locator('#thumbs .thumb').first().getByText('إزالة').click();await p.fill('[name=price]','390');await p.click('#save');await p.waitForFunction(()=>document.querySelector('#cancel').hidden&&!document.querySelector('#app').inert);
+assert.equal(Object.keys(files).length,6);
+await p.goto('http://localhost:8123/');assert.equal(await p.locator('.item').count(),3);assert(await p.locator('.item').last().getAttribute('class')==='item sold');
+console.log(decodeURIComponent(await p.locator('.order').getAttribute('href')));
+assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),375);await p.waitForTimeout(1500);
+await p.evaluate(()=>document.querySelectorAll('img').forEach(i=>i.loading='eager'));await p.waitForTimeout(500);
+await p.screenshot({path:S+'/pub.png',fullPage:true});
+const at=()=>p.evaluate(()=>[...document.querySelectorAll('#dots button')].findIndex(d=>d.getAttribute('aria-current')==='true'));
+await p.evaluate(()=>scrollTo(0,0));await p.waitForTimeout(300);await p.reload();await p.waitForTimeout(600);await p.locator('.hello [data-go]').click();await p.waitForTimeout(900);assert(Math.abs(await p.evaluate(()=>document.querySelector('#items').getBoundingClientRect().top))<3);assert.equal(await p.locator('footer a').getAttribute('href'),'https://wa.me/970599123456');assert.match(await p.textContent('#area'),/الرمال/);await p.evaluate(()=>scrollTo(0,0));await p.waitForTimeout(300);const a0=await at();await p.evaluate(()=>{window.L=[];const s=performance.now();track.addEventListener('scroll',()=>L.push([Math.round(performance.now()-s),Math.round(track.scrollLeft)]))});await p.click('#next');await p.waitForTimeout(1000);console.log(a0,await at(),JSON.stringify(await p.evaluate(()=>[L.length,L[0],L.at(-1)])));assert.equal(await at(),(a0+1)%3,'next');await p.mouse.move(5,740);await p.waitForTimeout(7000);assert.equal(await at(),(a0+2)%3);await p.locator('#dots button').first().click();await p.waitForTimeout(1200);assert.equal(await at(),0);await p.click('#prev');await p.waitForTimeout(1200);assert.equal(await at(),2);
+await p.reload();await p.evaluate(()=>scrollTo(0,900));await p.waitForTimeout(250);assert(await p.evaluate(()=>document.getAnimations().filter(a=>a.effect.target.closest('main')).length)>0);await p.waitForTimeout(1600);assert(await p.evaluate(()=>[...document.querySelectorAll('.item')].every(c=>getComputedStyle(c).opacity==='1')));
+const dk=await b.newPage({viewport:{width:1300,height:900}});await dk.route(/googleusercontent/,r=>r.fulfill({contentType:'image/jpeg',body:files[r.request().url().match(/photoid_\d+/)[0]]}));await dk.route(/googleapis/,r=>r.abort());await dk.goto('http://localhost:8123/');await dk.waitForTimeout(2200);await dk.screenshot({path:S+'/desk.png',fullPage:true});await dk.close();
+const bx=await p.locator('.photos').first().boundingBox();assert(Math.abs(bx.width-bx.height*1.2)<1);await p.evaluate(()=>{const s=document.querySelector('.strip');s.scrollLeft=-s.clientWidth});await p.waitForFunction(()=>document.querySelector('.count').textContent==='2 / 2');await p.locator('.strip button').first().click();assert(await p.locator('dialog').isVisible());await p.click('dialog button');assert(!await p.locator('dialog').isVisible());
+await p.goto('http://localhost:8123/?p=admin');await p.waitForSelector('.item');const del=p.locator('.item .danger').first();await del.click();assert.equal(Object.keys(props).filter(k=>/^item:/.test(k)).length,3);await p.locator('.item .danger').first().click();await p.waitForFunction(()=>document.querySelector('#total').textContent==='2');
+assert.deepEqual(errs,[]);console.log('ALL OK, screenshots in '+S);await b.close();process.exit()})().catch(async e=>{console.error(e.stack.slice(0,500));console.log(await P.textContent('#msg',{timeout:300}).catch(()=>0));await P.screenshot({path:S+'/err.png'});process.exit(1)});

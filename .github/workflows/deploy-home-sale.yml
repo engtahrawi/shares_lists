@@ -1,0 +1,34 @@
+name: Deploy home sale page
+
+# كل تعديل يصل إلى home-sale يُنشر مباشرة على Apps Script وعلى نفس الرابط.
+# يحتاج سرًا واحدًا اسمه APPS_SCRIPT_DEPLOY تجهّزه أداة home-sale/tools/setup.sh
+
+on:
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'home-sale/*.gs'
+      - 'home-sale/*.html'
+      - 'home-sale/appsscript.json'
+      - 'home-sale/tools/deploy.sh'
+      - '.github/workflows/deploy-home-sale.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-home-sale
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Deploy
+        env:
+          APPS_SCRIPT_DEPLOY: ${{ secrets.APPS_SCRIPT_DEPLOY }}
+        run: bash home-sale/tools/deploy.sh
