@@ -32,6 +32,12 @@
   .file { position:absolute; opacity:0; width:1px; height:1px; }
   .file:focus-visible + .btn { outline:3px solid #1669c9; outline-offset:2px; }
   label.btn { display:flex; margin:0; }
+  .drop { padding:22px 16px; border:2px dashed var(--line); border-radius:12px; background:var(--bg); text-align:center; }
+  .drop p { margin:0 0 10px; font-weight:600; }
+  .drop .btn { max-width:280px; margin:auto; }
+  .drop.over { border-color:var(--main); background:#d9e8e0; }
+  .drop.over * { pointer-events:none; }
+  @media (hover:none) { .drop p { display:none; } .drop { padding:0; border:0; background:none; } .drop .btn { max-width:none; } }
   [hidden] { display:none !important; }
   :focus-visible { outline:3px solid #1669c9; outline-offset:2px; }
 </style>
@@ -73,16 +79,22 @@
 
     <section>
       <h2>صور البانر (صور الدار)</h2>
-      <input class="file" id="bannerFiles" type="file" accept="image/*" multiple>
-      <label class="btn" for="bannerFiles" id="bannerLabel">أضف صور الدار</label>
+      <div class="drop" id="bannerDrop">
+        <p>اسحب صور الدار وأفلتها هنا</p>
+        <input class="file" id="bannerFiles" type="file" accept="image/*" multiple>
+        <label class="btn" for="bannerFiles" id="bannerLabel">أضف صور الدار</label>
+      </div>
       <p class="hint">الصور بالعرض أو البانوراما هي الأنسب. حتى 10 صور، وتتقلّب بهذا الترتيب.</p>
       <div class="thumbs" id="banner"></div>
     </section>
 
     <form id="item">
       <h2 id="formTitle">إضافة صنف</h2>
-      <input class="file" id="files" type="file" accept="image/*" multiple>
-      <label class="btn" for="files">اختر صور الصنف</label>
+      <div class="drop" id="itemDrop">
+        <p>اسحب صور الصنف وأفلتها هنا</p>
+        <input class="file" id="files" type="file" accept="image/*" multiple>
+        <label class="btn" for="files">اختر صور الصنف</label>
+      </div>
       <p class="hint">أول صورة هي الرئيسية. الصور تُصغَّر تلقائيًا قبل الرفع.</p>
       <div class="thumbs" id="thumbs"></div>
       <label>اسم الصنف<input name="name" maxlength="100" required></label>
@@ -200,6 +212,36 @@ function sure(b, text) {
   return false;
 }
 
+/* ---------- استقبال الصور: سحب وإفلات أو اختيار من الجهاز ---------- */
+function photoSource(zone, input, take) {
+  var receive = function (list) {
+    var all = [].slice.call(list);
+    var files = all.filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name); });
+    if (files.length < all.length || !all.length) say(files.length ? 'تجاهلنا الملفات التي ليست صورًا' : 'أفلت ملفات صور من جهازك', true);
+    if (files.length) take(files);
+  };
+  input.onchange = function () {
+    var files = [].slice.call(input.files);
+    input.value = '';
+    if (files.length) receive(files);
+  };
+  zone.ondragover = function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; zone.classList.add('over'); };
+  zone.ondragleave = function (e) { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); };
+  zone.ondrop = function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    zone.classList.remove('over');
+    receive(e.dataTransfer.files);
+  };
+}
+/* إذا وقعت الصورة خارج المربع، لا نسمح للمتصفح بفتحها مكان الصفحة */
+document.addEventListener('dragover', function (e) { e.preventDefault(); });
+document.addEventListener('drop', function (e) {
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  if (!$('app').hidden && !$('app').inert) say('أفلت الصور داخل المربع المنقّط', true);
+});
+
 /* ---------- صور البانر ---------- */
 function drawBanner() {
   $('bannerLabel').textContent = 'أضف صور الدار';
@@ -229,13 +271,8 @@ function locked(work) {
   $('app').inert = true;
   return work().catch(fail).then(function () { $('app').inert = false; drawBanner(); });
 }
-$('bannerFiles').onchange = function () {
-  var input = this, files = [].slice.call(this.files);
-  if (!files.length) return;
-  if (state.banner.length + files.length > 10) {
-    input.value = '';
-    return say('الحد الأقصى 10 صور للبانر', true);
-  }
+photoSource($('bannerDrop'), $('bannerFiles'), function (files) {
+  if (state.banner.length + files.length > 10) return say('الحد الأقصى 10 صور للبانر', true);
   // نحفظ بعد كل صورة، فإذا انقطع النت تبقى الصور التي اكتمل رفعها
   locked(function () {
     return files.reduce(function (p, f, i) {
@@ -245,8 +282,8 @@ $('bannerFiles').onchange = function () {
       }).then(function (data) { return call('adminUploadPhoto', data.split(',')[1]); })
         .then(function (id) { return saveBanner(state.banner.concat(id), 'تمت إضافة الصورة'); });
     }, Promise.resolve());
-  }).then(function () { input.value = ''; });
-};
+  });
+});
 
 /* ---------- نموذج الصنف ---------- */
 /* كل صورة: { id } إذا مرفوعة، أو { data } إذا جديدة */
@@ -280,13 +317,15 @@ function shrink(file, maxW, maxH) {
     img.src = src;
   });
 }
-$('files').onchange = function () {
-  var files = [].slice.call(this.files), input = this;
+var reading = 0; // دفعات الصور التي ما زالت تُجهَّز، ولا نسمح بالحفظ قبل انتهائها
+photoSource($('itemDrop'), $('files'), function (files) {
+  var list = photos;
+  reading++;
   $('save').disabled = true;
   files.reduce(function (p, f) {
-    return p.then(function () { return shrink(f, 1400, 1400); }).then(function (d) { photos.push({ data: d }); drawPhotos(); }).catch(fail);
-  }, Promise.resolve()).then(function () { input.value = ''; $('save').disabled = false; });
-};
+    return p.then(function () { return shrink(f, 1400, 1400); }).then(function (d) { list.push({ data: d }); drawPhotos(); }).catch(fail);
+  }, Promise.resolve()).then(function () { $('save').disabled = --reading > 0; });
+});
 function edit(item) {
   editing = item;
   photos = item.photos.map(function (id) { return { id: id }; });

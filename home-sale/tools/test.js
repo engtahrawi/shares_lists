@@ -39,7 +39,13 @@ await p.locator('.item select').nth(1).selectOption('reserved');await p.waitForT
 await p.screenshot({path:S+'/admin.png',fullPage:true});
 await p.waitForFunction(()=>document.querySelector('#msg').hidden);
 const live=()=>p.waitForFunction(()=>!document.querySelector('#app').inert);fs.writeFileSync(S+'/a.png',A);const I=()=>S+'/a.png';
-await p.setInputFiles('#bannerFiles',[I('house'),I('salon'),I('majlis')]);await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===3);await live();
+const drop=(sel,names)=>p.evaluate(([sel,names,b])=>{const u=Uint8Array.from(atob(b),c=>c.charCodeAt(0)),d=new DataTransfer();names.forEach(n=>d.items.add(new File([u],n,{type:n.endsWith('.png')?'image/png':'application/pdf'})));const z=document.querySelector(sel),f=t=>{const e=new DragEvent(t,{bubbles:true,cancelable:true,dataTransfer:d});z.dispatchEvent(e);return e.defaultPrevented};const o=f('dragover'),lit=z.classList.contains('over');return [o,lit,f('drop'),z.classList.contains('over')]},[sel,names,B.toString('base64')]);
+// سحب وإفلات: خارج المربع، ملف ليس صورة، صور الصنف، ثم صور البانر
+assert.deepEqual(await drop('h1',['a.png']),[true,false,true,false]);assert.match(await p.textContent('#msg'),/داخل المربع/);
+await drop('#itemDrop',['a.pdf']);assert.match(await p.textContent('#msg'),/ملفات صور/);
+assert.deepEqual(await drop('#itemDrop',['a.png','b.pdf','c.png']),[true,true,true,false]);await p.waitForFunction(()=>document.querySelectorAll('#thumbs .thumb').length===2&&!document.querySelector('#save').disabled);await p.screenshot({path:S+'/drop.png',fullPage:true});
+for(let i=0;i<2;i++)await p.locator('#thumbs button',{hasText:'إزالة'}).first().click();
+await drop('#bannerDrop',['a.png','b.png','c.png']);await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===3);await live();
 const B0=JSON.parse(props.banner);await p.locator('#banner .thumb').nth(2).getByText('قدّمها').click();await live();assert.deepEqual(JSON.parse(props.banner),[B0[0],B0[2],B0[1]]);
 await p.setInputFiles('#bannerFiles',[I('sofa')]);await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===4);await live();const dead=JSON.parse(props.banner)[3];
 await p.locator('#banner .thumb').nth(3).locator('button').last().click();await p.locator('#banner .thumb').nth(3).locator('button').last().click();await p.waitForFunction(()=>document.querySelectorAll('#banner .thumb').length===3);await live();assert(!files[dead]);
