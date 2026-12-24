@@ -5,72 +5,135 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;700&display=swap">
 <style>
-  :root { --ink:#1c2f33; --soft:#4a5f64; --quiet:#e8eeef; --wa:#0b7a43; --old:#a03a22; --ease:cubic-bezier(.2,.7,.2,1); }
+  :root { --ink:#23282a; --soft:#50595b; --quiet:#e4e8e8; --line:#dcdfde; --teal:#17596a; --gold:#f0be3c; --wa:#0b7a43; --old:#a03a22; --ease:cubic-bezier(.2,.7,.2,1); }
   * { box-sizing:border-box; }
-  body { margin:0; background:#fff; color:var(--ink); font:400 16px/1.7 Alexandria,Tahoma,sans-serif; overflow-x:hidden; }
+  body { margin:0; background:#ebeceb; color:var(--ink); font:400 16px/1.7 Alexandria,Tahoma,sans-serif; overflow-x:hidden; }
   button { font:inherit; color:inherit; cursor:pointer; }
   :focus-visible { outline:3px solid #1669c9; outline-offset:2px; }
+  svg { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .home { width:38px; height:38px; stroke-width:2.6; }
+  .brand { display:flex; align-items:center; gap:10px; font-size:19px; font-weight:700; overflow-wrap:anywhere; }
+
+  /* الشريط العلوي */
+  .top { position:relative; }
+  nav { position:absolute; z-index:2; top:0; left:0; right:0; background:rgba(28,30,31,.78); color:#fff; }
+  .bare nav { position:static; background:#2c3436; }
+  nav .wrap { padding-top:10px; padding-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 20px; }
+  nav .links { display:flex; gap:4px; }
+  nav a { min-height:44px; padding:0 12px; display:flex; align-items:center; color:#fff; font-size:15px; text-decoration:none; }
+
   [hidden] { display:none !important; }
 
   /* بانر الدار القلّاب */
-  .house { position:relative; height:clamp(480px,44vw,640px); background:#4a3f36; overflow:hidden; }
+  .house { position:relative; height:clamp(500px,48vw,690px); background:#4a3f36; overflow:hidden; }
   .track { height:100%; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
   .track::-webkit-scrollbar, .strip::-webkit-scrollbar { display:none; }
   .slide { flex:0 0 100%; min-width:0; height:100%; scroll-snap-align:start; }
   .slide img { display:block; width:100%; height:100%; object-fit:cover; object-position:50% 55%; animation:pan 14s ease-in-out infinite alternate; }
   @keyframes pan { from { object-position:100% 55%; } to { object-position:0% 55%; } }
-  .arrow { position:absolute; top:50%; transform:translateY(-50%); width:48px; height:48px; padding:0; border:0; border-radius:50%; background:rgba(255,255,255,.9); display:flex; align-items:center; justify-content:center; }
-  .arrow svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round; }
-  #prev { right:12px; } #next { left:12px; }
-  .dots { position:absolute; bottom:6px; left:0; right:0; padding:0 12px; display:flex; justify-content:center; }
+  .arrow { position:absolute; top:50%; transform:translateY(-50%); width:48px; height:56px; padding:0; border:0; background:var(--teal); color:#fff; display:flex; align-items:center; justify-content:center; }
+  .arrow svg { width:22px; height:22px; stroke-width:2.6; }
+  #prev { right:0; } #next { left:0; }
+  .dots { position:absolute; bottom:78px; left:0; right:0; padding:0 12px; display:flex; justify-content:center; }
   .dots button { flex:0 1 44px; min-width:0; height:44px; padding:0; border:0; background:none; display:flex; align-items:center; justify-content:center; }
   .dots span { width:10px; height:10px; border-radius:99px; background:rgba(255,255,255,.6); box-shadow:0 0 0 1px rgba(28,47,51,.45); transition:width .3s; }
   .dots [aria-current=true] span { width:26px; background:#fff; }
 
-  header, main { max-width:1240px; margin:0 auto; padding:24px 16px 20px; }
-  h1 { margin:0; font-size:32px; line-height:1.35; font-weight:700; text-wrap:balance; }
-  header p { margin:6px 0 0; max-width:80ch; color:var(--soft); white-space:pre-line; }
+  /* بطاقة الترحيب فوق طرف البانر */
+  .hello { position:relative; z-index:1; width:calc(100% - 32px); max-width:600px; margin:-72px auto 0; padding:24px 22px; background:#fff; box-shadow:0 10px 30px rgba(35,40,42,.14); }
+  .bare .hello { margin-top:24px; }
+  h1 { margin:0; font-size:28px; line-height:1.35; font-weight:700; text-wrap:balance; overflow-wrap:anywhere; }
+  .hello p { margin:6px 0 0; color:var(--soft); white-space:pre-line; overflow-wrap:anywhere; }
+  .go { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:10px; }
+  .btn { min-height:46px; padding:0 18px; border-radius:5px; background:#e4e6e5; color:var(--ink); font-weight:600; text-decoration:none; display:inline-flex; align-items:center; gap:10px; }
+  .go { gap:8px; } .go .btn { padding:0 14px; gap:8px; }
+  .btn.main { background:var(--gold); font-weight:700; }
+
+  .wrap { max-width:1200px; margin:0 auto; padding:0 16px; }
+  .bar { display:flex; align-items:center; padding:44px 0 24px; }
+  .bar::after { content:""; flex:1; height:1px; background:#b9bfbe; }
+  .bar h2 { margin:0; padding:10px 20px; border:1px solid #b9bfbe; font-size:21px; line-height:1.5; font-weight:600; }
 
   /* معرض الأغراض */
-  main { padding-top:0; padding-bottom:48px; display:grid; grid-template-columns:repeat(auto-fill,minmax(max(150px,22%),1fr)); gap:28px 14px; }
-  .item { display:flex; flex-direction:column; min-width:0; }
-  .photos { position:relative; aspect-ratio:1/1; border-radius:14px; overflow:hidden; background:var(--quiet); }
+  main { display:grid; grid-template-columns:repeat(auto-fill,minmax(max(150px,30%),1fr)); gap:clamp(12px,2vw,28px); }
+  .item { display:flex; flex-direction:column; min-width:0; background:#fff; transition:box-shadow .3s; }
+  .info { flex:1; display:flex; flex-direction:column; padding:14px clamp(12px,1.6vw,20px) 18px; }
+  .photos { position:relative; aspect-ratio:6/5; overflow:hidden; background:var(--quiet); }
   .strip { position:absolute; inset:0; display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; }
   .strip button { flex:0 0 100%; min-width:0; height:100%; padding:0; border:0; background:none; overflow:hidden; scroll-snap-align:center; cursor:zoom-in; }
   .strip button:focus-visible { outline-offset:-4px; }
   .strip img { display:block; width:100%; height:100%; object-fit:cover; transition:transform .6s var(--ease); }
   .sold .strip img { opacity:.45; }
   .none { height:100%; display:grid; place-items:center; color:var(--soft); font-size:14px; }
-  .pill { position:absolute; top:10px; padding:2px 12px; border-radius:99px; background:var(--ink); color:#fff; font-size:14px; font-weight:600; pointer-events:none; }
+  .pill { position:absolute; top:10px; padding:3px 12px; border-radius:5px; background:var(--teal); color:#fff; font-size:14px; font-weight:600; pointer-events:none; }
   .state { right:10px; }
-  .count { left:10px; padding:2px 9px; background:rgba(28,47,51,.78); font-size:13px; }
-  h2 { margin:12px 0 0; font-size:17px; line-height:1.5; font-weight:600; overflow-wrap:anywhere; }
-  .desc { margin:2px 0 0; font-size:14px; line-height:1.65; color:var(--soft); white-space:pre-line; overflow-wrap:anywhere; }
-  .cost { margin-top:auto; padding-top:10px; display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; font-variant-numeric:tabular-nums; }
-  .cost strong { display:inline-block; font-size:23px; line-height:1.5; font-weight:700; transform-origin:right center; }
+  .count { left:10px; padding:3px 9px; background:rgba(28,30,31,.78); font-size:13px; }
+  h3 { margin:0; font-size:17px; line-height:1.5; font-weight:600; overflow-wrap:anywhere; }
+  h3:has(+ .cost) { margin-bottom:12px; }
+  .desc { margin:2px 0 12px; font-size:14px; line-height:1.65; color:var(--soft); white-space:pre-line; overflow-wrap:anywhere; }
+  .cost { margin-top:auto; padding-top:12px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; font-variant-numeric:tabular-nums; }
+  .cost strong { display:inline-block; padding:4px 12px; border-radius:5px; background:var(--gold); font-size:19px; line-height:1.6; font-weight:700; transform-origin:right center; }
   .cost s { font-size:15px; color:var(--old); text-decoration:none; background:linear-gradient(currentColor,currentColor) no-repeat right 52%/100% 2px; }
-  .order, .closed { margin-top:8px; min-height:46px; border-radius:12px; font-size:15px; font-weight:600; display:flex; align-items:center; justify-content:center; text-align:center; }
+  .order, .closed { margin-top:12px; min-height:46px; border-radius:5px; font-size:15px; font-weight:600; display:flex; align-items:center; justify-content:center; text-align:center; }
   .order { background:var(--wa); color:#fff; text-decoration:none; transition:transform .18s,background-color .18s; }
   .order:active { transform:scale(.96); }
   .closed { background:var(--quiet); color:#44585d; }
-  @media (hover:hover) { .item:hover .strip img { transform:scale(1.06); } .order:hover { background:#096637; } }
+  @media (hover:hover) { .item:hover .strip img { transform:scale(1.06); } .order:hover { background:#096637; } .item:hover { box-shadow:0 12px 28px rgba(35,40,42,.16); } }
   .empty { grid-column:1/-1; padding:48px 0; text-align:center; color:var(--soft); }
+
+  .steps { background:#fff; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); }
+  .steps div { padding:24px 18px; text-align:center; }
+  .steps span { width:72px; height:72px; margin:0 auto 12px; border:1px solid #b9bfbe; border-radius:50%; color:var(--teal); display:flex; align-items:center; justify-content:center; }
+  .steps svg { width:34px; height:34px; stroke-width:1.7; }
+  .steps h3 { font-size:18px; }
+  .steps p { margin:2px 0 0; font-size:15px; color:var(--soft); }
+
+  footer { margin-top:52px; background:#3f4a4c; border-bottom:14px solid var(--teal); color:#fff; }
+  footer .wrap { padding-top:36px; padding-bottom:36px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px 48px; }
+  footer h2 { margin:0 0 10px; font-size:18px; font-weight:600; }
+  footer p { margin:8px 0 0; color:#dfe4e4; overflow-wrap:anywhere; }
+  footer .btn { background:#2c3436; color:#fff; }
 
   dialog { border:0; padding:0; margin:0; width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; background:#0f1b1e; }
   dialog img { width:100%; height:100%; object-fit:contain; }
   dialog button { position:absolute; top:12px; right:12px; min-height:44px; padding:0 18px; border:0; border-radius:99px; background:#fff; color:var(--ink); font-weight:600; }
-  @media (prefers-reduced-motion:reduce) { .slide img { animation:none; } .strip img, .order, .dots span { transition:none; } }
+  @media (prefers-reduced-motion:reduce) { .slide img { animation:none; } .item, .strip img, .order, .dots span { transition:none; } }
 </style>
 </head>
 <body>
+<div class="top" id="top">
+<nav aria-label="القائمة"><div class="wrap">
+  <div class="brand"><svg class="home" viewBox="0 0 40 40" aria-hidden="true"><path d="M4 20L20 6l16 14M9 17v17h22V17M16 34V24h8v10"/></svg><span data-brand></span></div>
+  <div class="links"><a href="#items" data-go="items">الأغراض</a><a href="#contact" data-go="contact">تواصل</a></div>
+</div></nav>
 <section class="house" id="house" aria-label="صور الدار" hidden>
   <div class="track" id="track"></div>
   <button type="button" class="arrow" id="prev" aria-label="الصورة السابقة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
   <button type="button" class="arrow" id="next" aria-label="الصورة التالية"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
   <div class="dots" id="dots"></div>
 </section>
-<header id="head"><h1 id="title"></h1><p id="intro"></p></header>
-<main id="list"></main>
+<header class="hello" id="head">
+  <h1 id="title"></h1>
+  <p id="intro"></p>
+  <div class="go"><a class="btn main" href="#items" data-go="items">شوف الأغراض</a><a class="btn" data-wa><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8.3 18.9z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .7a4 4 0 0 1-1.7-1.7l.7-1-1-2z"/></svg>راسلنا واتساب</a></div>
+</header>
+</div>
+
+<div class="wrap">
+  <div class="bar" id="items"><h2>الأغراض المعروضة</h2></div>
+  <main id="list"></main>
+  <div class="bar"><h2>كيف تطلب؟</h2></div>
+  <div class="steps">
+    <div><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11V8a2 2 0 0 1 4 0v3h8V8a2 2 0 0 1 4 0v3M4 11v6h16v-6M6 17v3M18 17v3"/></svg></span><h3>اختار الغرض</h3><p>شوف الصور والسعر</p></div>
+    <div><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8.3 18.9zM9 10.5h6M9 13.5h4"/></svg></span><h3>اضغط زر الواتساب</h3><p>بتوصلنا رسالة جاهزة باسم الغرض</p></div>
+    <div><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/></svg></span><h3>نتفق على الاستلام</h3><p>بنحدد معك الوقت والمكان</p></div>
+  </div>
+</div>
+
+<footer id="contact"><div class="wrap">
+  <div><div class="brand"><svg class="home" viewBox="0 0 40 40" aria-hidden="true"><path d="M4 20L20 6l16 14M9 17v17h22V17M16 34V24h8v10"/></svg><span data-brand></span></div><p>كل غرض معروض بصورته وسعره.</p></div>
+  <div><h2>تواصل معنا</h2><a class="btn" data-wa><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8.3 18.9z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .7a4 4 0 0 1-1.7-1.7l.7-1-1-2z"/></svg><span dir="ltr" id="phone"></span></a><p id="area"></p></div>
+</div></footer>
 <dialog id="viewer" aria-label="عرض الصورة"><img id="big" alt=""><button type="button">إغلاق</button></dialog>
 
 <script>
@@ -184,24 +247,26 @@ function card(item) {
   var c = el('article', 'item ' + item.status), g = gallery(item), cost = el('div', 'cost');
   var closed = { sold: ['مباع', 'تم البيع'], reserved: ['محجوز', 'محجوز حاليًا'] }[item.status];
   if (closed) g.append(el('span', 'pill state', closed[0]));
-  c.append(g, el('h2', '', item.name));
-  if (item.description) c.append(el('p', 'desc', item.description));
+  var info = el('div', 'info');
+  info.append(el('h3', '', item.name));
+  if (item.description) info.append(el('p', 'desc', item.description));
   cost.append(el('strong', '', money(item.price)));
   if (item.oldPrice > item.price) {
     var old = el('s', '', money(item.oldPrice));
     old.setAttribute('aria-label', 'السعر قبل الخصم ' + item.oldPrice);
     cost.append(old);
   }
-  c.append(cost);
+  info.append(cost);
   if (closed) {
-    c.append(el('div', 'closed', closed[1]));
+    info.append(el('div', 'closed', closed[1]));
   } else if (S.whatsapp) {
     var a = el('a', 'order', 'اطلب عبر واتساب');
     a.href = 'https://wa.me/' + S.whatsapp + '?text=' + encodeURIComponent(
       'السلام عليكم،\nبدي أطلب هذا الغرض:\n' + item.name + ' (رقم ' + item.id + ')\nالسعر: ' + item.price + ' ' + S.currency);
     a.rel = 'noopener';
-    c.append(a);
+    info.append(a);
   }
+  c.append(g, info);
   return c;
 }
 
@@ -233,7 +298,23 @@ function startMotion() {
 
 $('title').textContent = S.title;
 $('intro').textContent = S.intro;
-if (DATA.banner.length) startBanner(DATA.banner);
+document.querySelectorAll('[data-brand]').forEach(function (n) { n.textContent = S.brand; });
+$('phone').textContent = '+' + S.whatsapp;
+$('area').textContent = 'الاستلام: ' + S.area;
+$('area').hidden = !S.area;
+document.querySelectorAll('[data-wa]').forEach(function (a) {
+  a.hidden = !S.whatsapp;
+  a.href = 'https://wa.me/' + S.whatsapp;
+  a.rel = 'noopener';
+});
+// روابط # لا تعمل داخل إطار Apps Script، فننزل إلى القسم بالكود
+document.querySelectorAll('[data-go]').forEach(function (a) {
+  a.onclick = function (e) {
+    e.preventDefault();
+    $(a.dataset.go).scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth' });
+  };
+});
+if (DATA.banner.length) startBanner(DATA.banner); else $('top').classList.add('bare');
 DATA.items.forEach(function (i) { $('list').append(card(i)); });
 if (!DATA.items.length) $('list').append(el('p', 'empty', 'لا توجد أغراض معروضة حاليًا. ارجع قريبًا.'));
 $('viewer').onclick = function () { this.close(); };

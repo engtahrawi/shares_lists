@@ -62,8 +62,10 @@
       <form id="settings" style="padding:0;margin:0">
         <label>رقم الواتس<input name="whatsapp" inputmode="tel" dir="ltr" placeholder="970599123456" required></label>
         <p class="hint">مع مقدمة الدولة. الرقم الذي يبدأ بـ 05 نضيف له 970 تلقائيًا، فإذا كان الواتس على 972 اكتبه كاملًا.</p>
+        <label>اسم الموقع (الشريط العلوي)<input name="brand" maxlength="40"></label>
         <label>عنوان الصفحة<input name="title" maxlength="80"></label>
-        <label>سطر تعريفي (اختياري)<textarea name="intro" rows="2" maxlength="300" placeholder="مثال: الاستلام من غزة، الرمال. الدفع عند الاستلام."></textarea></label>
+        <label>سطر تعريفي (اختياري)<textarea name="intro" rows="2" maxlength="300" placeholder="مثال: الدفع عند الاستلام."></textarea></label>
+        <label>منطقة الاستلام (اختياري)<input name="area" maxlength="100"></label>
         <label>العملة<input name="currency" maxlength="10"></label>
         <button class="primary">حفظ الإعدادات</button>
       </form>
@@ -145,7 +147,7 @@ function load() {
 }
 function fillSettings() {
   var f = $('settings').elements;
-  ['whatsapp', 'title', 'intro', 'currency'].forEach(function (k) { f[k].value = state.settings[k]; });
+  ['whatsapp', 'brand', 'title', 'intro', 'area', 'currency'].forEach(function (k) { f[k].value = state.settings[k]; });
   $('share').href = 'https://wa.me/?text=' + encodeURIComponent(state.settings.title + '\n' + state.url);
 }
 function drawItems() {
@@ -341,7 +343,7 @@ $('settings').onsubmit = function (e) {
   e.preventDefault();
   var f = this.elements;
   busy(this.querySelector('button'), function () {
-    return call('adminSaveSettings', { whatsapp: f.whatsapp.value, title: f.title.value, intro: f.intro.value, currency: f.currency.value })
+    return call('adminSaveSettings', { whatsapp: f.whatsapp.value, brand: f.brand.value, area: f.area.value, title: f.title.value, intro: f.intro.value, currency: f.currency.value })
       .then(function (s) { state.settings = s; fillSettings(); drawItems(); $('settingsBox').open = false; say('تم حفظ الإعدادات'); });
   });
 };

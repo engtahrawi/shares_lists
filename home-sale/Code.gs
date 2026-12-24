@@ -11,7 +11,7 @@ var STATUSES = ['available', 'reserved', 'sold', 'hidden'];
 var MAX_PHOTOS = 20;
 var MAX_BANNER = 10;
 var PHOTO_ID = /^[\w-]{10,}$/;
-var DEFAULTS = { title: 'أغراض دارنا للبيع', intro: 'هيك كانت الدار. وهاي الأغراض المعروضة للبيع مع أسعارها.', whatsapp: '', currency: '₪' };
+var DEFAULTS = { brand: 'أغراض دارنا', title: 'أغراض دارنا للبيع', intro: 'هيك كانت الدار. وهاي الأغراض المعروضة للبيع مع أسعارها.', area: '', whatsapp: '', currency: '₪' };
 
 /* ---------- الصفحات ---------- */
 
@@ -53,8 +53,10 @@ function adminSaveSettings(password, s) {
   var phone = normalizePhone_(s.whatsapp);
   if (!phone) throw new Error('رقم الواتس غير صحيح. اكتبه مع مقدمة الدولة، مثل 970599123456');
   var clean = {
+    brand: text_(s.brand, 40) || DEFAULTS.brand,
     title: text_(s.title, 80) || DEFAULTS.title,
     intro: text_(s.intro, 300),
+    area: text_(s.area, 100),
     whatsapp: phone,
     currency: text_(s.currency, 10) || DEFAULTS.currency
   };
