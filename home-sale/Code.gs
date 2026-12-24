@@ -7,8 +7,8 @@
  */
 var ADMIN_PASSWORD = 'CHANGE-ME';
 
-var HEADERS = ['الرقم', 'الصنف', 'الوصف', 'السعر قبل', 'السعر بعد', 'الحالة', 'الصور', 'تاريخ الإضافة'];
-var STATUSES = { available: 'متاح', reserved: 'محجوز', sold: 'مباع', hidden: 'مخفي' };
+var STATUSES = ['available', 'reserved', 'sold', 'hidden'];
+var MAX_PHOTOS = 20;
 var DEFAULTS = { title: 'أغراض بيتية للبيع', intro: '', whatsapp: '', currency: '₪' };
 
 /* ---------- الصفحات ---------- */
@@ -41,8 +41,7 @@ function adminLoad(password) {
   return {
     settings: getSettings_(),
     items: readItems_().sort(function (a, b) { return b.id - a.id; }),
-    url: ScriptApp.getService().getUrl(),
-    sheetUrl: sheet_().getParent().getUrl()
+    url: ScriptApp.getService().getUrl()
   };
 }
 
@@ -56,7 +55,7 @@ function adminSaveSettings(password, s) {
     whatsapp: phone,
     currency: text_(s.currency, 10) || DEFAULTS.currency
   };
-  PropertiesService.getScriptProperties().setProperty('settings', JSON.stringify(clean));
+  props_().setProperty('settings', JSON.stringify(clean));
   return clean;
 }
 
@@ -64,14 +63,14 @@ function adminSaveSettings(password, s) {
 function adminUploadPhoto(password, base64) {
   check_(password);
   var blob = Utilities.newBlob(Utilities.base64Decode(base64), 'image/jpeg', 'item-' + Date.now() + '.jpg');
-  var file = folder_().createFile(blob);
+  var id = Drive.Files.create({ name: blob.getName(), mimeType: 'image/jpeg', parents: [folderId_()] }, blob, { fields: 'id' }).id;
   try {
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    Drive.Permissions.create({ role: 'reader', type: 'anyone' }, id);
   } catch (err) {
-    file.setTrashed(true);
-    throw new Error('حساب جوجل هذا يمنع مشاركة الصور للعامة. استخدم حساب Gmail شخصي.');
+    trash_([id]);
+    throw new Error('تعذّرت مشاركة الصورة للعامة. إذا كان الحساب تابعًا لمؤسسة، استخدم حساب Gmail شخصي.');
   }
-  return file.getId();
+  return id;
 }
 
 function adminSaveItem(password, item) {
@@ -83,39 +82,31 @@ function adminSaveItem(password, item) {
   if (!(price > 0)) throw new Error('اكتب سعر البيع');
   if (oldPrice && oldPrice <= price) throw new Error('السعر قبل الخصم لازم يكون أعلى من السعر بعد الخصم');
   var photos = (item.photos || []).filter(function (id) { return /^[\w-]{10,}$/.test(id); });
-  var status = STATUSES[item.status] ? item.status : 'available';
+  if (photos.length > MAX_PHOTOS) throw new Error('الحد الأقصى ' + MAX_PHOTOS + ' صورة لكل صنف');
 
   return withLock_(function () {
-    var sh = sheet_();
-    var row, id, created, removed = [];
-    if (item.id) {
-      row = findRow_(sh, item.id);
-      id = Number(item.id);
-      var before = sh.getRange(row, 1, 1, HEADERS.length).getValues()[0];
-      created = before[7];
-      removed = splitPhotos_(before[6]).filter(function (p) { return photos.indexOf(p) < 0; });
-    } else {
-      var props = PropertiesService.getScriptProperties();
-      id = Number(props.getProperty('lastId') || 0) + 1;
-      props.setProperty('lastId', String(id));
-      row = sh.getLastRow() + 1;
-      created = Utilities.formatDate(new Date(), 'Asia/Gaza', 'yyyy-MM-dd HH:mm');
-    }
-    sh.getRange(row, 1, 1, HEADERS.length)
-      .setNumberFormat('@') // نص عادي، حتى لا يتحول أي نص إلى معادلة
-      .setValues([[String(id), name, text_(item.description, 600), oldPrice ? String(oldPrice) : '',
-        String(price), STATUSES[status], photos.join(','), String(created)]]);
-    trash_(removed);
+    var before = item.id ? getItem_(item.id) : null;
+    putItem_({
+      id: before ? before.id : nextId_(),
+      name: name,
+      description: text_(item.description, 600),
+      oldPrice: oldPrice,
+      price: price,
+      status: STATUSES.indexOf(item.status) >= 0 ? item.status : 'available',
+      photos: photos
+    });
+    if (before) trash_(before.photos.filter(function (p) { return photos.indexOf(p) < 0; }));
     return true;
   });
 }
 
 function adminSetStatus(password, id, status) {
   check_(password);
-  if (!STATUSES[status]) throw new Error('حالة غير معروفة');
+  if (STATUSES.indexOf(status) < 0) throw new Error('حالة غير معروفة');
   return withLock_(function () {
-    var sh = sheet_();
-    sh.getRange(findRow_(sh, id), 6).setValue(STATUSES[status]);
+    var item = getItem_(id);
+    item.status = status;
+    putItem_(item);
     return true;
   });
 }
@@ -123,11 +114,9 @@ function adminSetStatus(password, id, status) {
 function adminDeleteItem(password, id) {
   check_(password);
   return withLock_(function () {
-    var sh = sheet_();
-    var row = findRow_(sh, id);
-    var photos = splitPhotos_(sh.getRange(row, 7).getValue());
-    sh.deleteRow(row);
-    trash_(photos);
+    var item = getItem_(id);
+    props_().deleteProperty('item:' + item.id);
+    trash_(item.photos);
     return true;
   });
 }
@@ -151,83 +140,55 @@ function withLock_(fn) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var result = fn();
-    SpreadsheetApp.flush();
-    return result;
+    return fn();
   } finally {
     lock.releaseLock();
   }
 }
 
 function getSettings_() {
-  var saved = JSON.parse(PropertiesService.getScriptProperties().getProperty('settings') || '{}');
+  var saved = JSON.parse(props_().getProperty('settings') || '{}');
   var out = {};
   Object.keys(DEFAULTS).forEach(function (k) { out[k] = saved[k] === undefined ? DEFAULTS[k] : saved[k]; });
   return out;
 }
 
-/** ينشئ الجدول تلقائيًا أول مرة */
-function sheet_() {
-  var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('sheetId');
-  if (id) return SpreadsheetApp.openById(id).getSheets()[0];
-  var sh = SpreadsheetApp.create('أغراض البيت للبيع').getSheets()[0];
-  sh.setRightToLeft(true);
-  sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
-  sh.setFrozenRows(1);
-  props.setProperty('sheetId', sh.getParent().getId());
-  return sh;
-}
-
-function folder_() {
-  var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('folderId');
-  if (id) return DriveApp.getFolderById(id);
-  var folder = DriveApp.createFolder('صور أغراض البيت للبيع');
-  props.setProperty('folderId', folder.getId());
-  return folder;
-}
+/* الأصناف محفوظة داخل المشروع نفسه (Script Properties)، كل صنف في خانة مستقلة */
+function props_() { return PropertiesService.getScriptProperties(); }
 
 function readItems_() {
-  // زائر الصفحة العامة لا ينشئ جدولًا قبل أن يدخل صاحبها إلى الإدارة
-  if (!PropertiesService.getScriptProperties().getProperty('sheetId')) return [];
-  var sh = sheet_();
-  var last = sh.getLastRow();
-  if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, HEADERS.length).getValues()
-    .filter(function (r) { return r[0] !== ''; })
-    .map(function (r) {
-      return {
-        id: Number(r[0]),
-        name: String(r[1]),
-        description: String(r[2]),
-        oldPrice: toNumber_(r[3]),
-        price: toNumber_(r[4]),
-        status: statusKey_(r[5]),
-        photos: splitPhotos_(r[6])
-      };
-    });
+  var all = props_().getProperties();
+  return Object.keys(all)
+    .filter(function (k) { return k.indexOf('item:') === 0; })
+    .map(function (k) { return JSON.parse(all[k]); });
 }
 
-function statusKey_(label) {
-  var key = Object.keys(STATUSES).filter(function (k) { return STATUSES[k] === String(label).trim(); })[0];
-  return key || 'available';
+function getItem_(id) {
+  var saved = props_().getProperty('item:' + Number(id));
+  if (!saved) throw new Error('الصنف غير موجود، حدّث الصفحة');
+  return JSON.parse(saved);
 }
 
-function findRow_(sh, id) {
-  var last = sh.getLastRow();
-  var ids = last < 2 ? [] : sh.getRange(2, 1, last - 1, 1).getValues();
-  for (var i = 0; i < ids.length; i++) if (Number(ids[i][0]) === Number(id)) return i + 2;
-  throw new Error('الصنف غير موجود، حدّث الصفحة');
+function putItem_(item) { props_().setProperty('item:' + item.id, JSON.stringify(item)); }
+
+function nextId_() {
+  var id = Number(props_().getProperty('lastId') || 0) + 1;
+  props_().setProperty('lastId', String(id));
+  return id;
 }
 
-function splitPhotos_(value) {
-  return String(value || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+/** ينشئ مجلد الصور تلقائيًا أول مرة */
+function folderId_() {
+  var id = props_().getProperty('folderId');
+  if (id) return id;
+  id = Drive.Files.create({ name: 'صور أغراض البيت للبيع', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' }).id;
+  props_().setProperty('folderId', id);
+  return id;
 }
 
 function trash_(ids) {
   ids.forEach(function (id) {
-    try { DriveApp.getFileById(id).setTrashed(true); } catch (err) { /* محذوف مسبقًا */ }
+    try { Drive.Files.update({ trashed: true }, id); } catch (err) { /* محذوف مسبقًا */ }
   });
 }
 

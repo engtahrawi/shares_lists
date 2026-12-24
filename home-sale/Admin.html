@@ -85,7 +85,6 @@
     <section>
       <h2>الأصناف (<span id="total">0</span>)</h2>
       <div id="items"></div>
-      <div class="row"><a class="btn" id="sheet">افتح جدول البيانات</a></div>
     </section>
   </div>
 </div>
@@ -127,7 +126,6 @@ function load() {
     $('app').hidden = false;
     $('url').value = data.url;
     $('open').href = data.url;
-    $('sheet').href = data.sheetUrl;
     fillSettings();
     if (!data.settings.whatsapp) $('settingsBox').open = true;
     drawItems();
