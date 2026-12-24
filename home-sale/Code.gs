@@ -9,7 +9,9 @@ var ADMIN_PASSWORD = 'CHANGE-ME';
 
 var STATUSES = ['available', 'reserved', 'sold', 'hidden'];
 var MAX_PHOTOS = 20;
-var DEFAULTS = { title: 'أغراض بيتية للبيع', intro: '', whatsapp: '', currency: '₪' };
+var MAX_BANNER = 10;
+var PHOTO_ID = /^[\w-]{10,}$/;
+var DEFAULTS = { title: 'أغراض دارنا للبيع', intro: 'هيك كانت الدار. وهاي الأغراض المعروضة للبيع مع أسعارها.', whatsapp: '', currency: '₪' };
 
 /* ---------- الصفحات ---------- */
 
@@ -19,7 +21,7 @@ function doGet(e) {
   var page = HtmlService.createTemplateFromFile(admin ? 'Admin' : 'Index');
   if (!admin) {
     // منع إغلاق وسم script من داخل نص الصنف
-    page.data = JSON.stringify({ settings: settings, items: publicItems_() }).replace(/</g, '\\u003c');
+    page.data = JSON.stringify({ settings: settings, banner: getBanner_(), items: publicItems_() }).replace(/</g, '\\u003c');
   }
   return page.evaluate()
     .setTitle(admin ? 'إدارة الأغراض' : settings.title)
@@ -40,6 +42,7 @@ function adminLoad(password) {
   check_(password);
   return {
     settings: getSettings_(),
+    banner: getBanner_(),
     items: readItems_().sort(function (a, b) { return b.id - a.id; }),
     url: ScriptApp.getService().getUrl()
   };
@@ -57,6 +60,19 @@ function adminSaveSettings(password, s) {
   };
   props_().setProperty('settings', JSON.stringify(clean));
   return clean;
+}
+
+/** يحفظ صور البانر القلّاب بترتيبها */
+function adminSaveBanner(password, ids) {
+  check_(password);
+  var clean = (ids || []).filter(function (id) { return PHOTO_ID.test(id); });
+  if (clean.length > MAX_BANNER) throw new Error('الحد الأقصى ' + MAX_BANNER + ' صور للبانر');
+  return withLock_(function () {
+    var removed = getBanner_().filter(function (id) { return clean.indexOf(id) < 0; });
+    props_().setProperty('banner', JSON.stringify(clean));
+    trash_(removed);
+    return clean;
+  });
 }
 
 /** يستقبل صورة JPEG مصغّرة (base64) ويرجع رقم الملف في Drive */
@@ -81,7 +97,7 @@ function adminSaveItem(password, item) {
   if (!name) throw new Error('اكتب اسم الصنف');
   if (!(price > 0)) throw new Error('اكتب سعر البيع');
   if (oldPrice && oldPrice <= price) throw new Error('السعر قبل الخصم لازم يكون أعلى من السعر بعد الخصم');
-  var photos = (item.photos || []).filter(function (id) { return /^[\w-]{10,}$/.test(id); });
+  var photos = (item.photos || []).filter(function (id) { return PHOTO_ID.test(id); });
   if (photos.length > MAX_PHOTOS) throw new Error('الحد الأقصى ' + MAX_PHOTOS + ' صورة لكل صنف');
 
   return withLock_(function () {
@@ -152,6 +168,8 @@ function getSettings_() {
   Object.keys(DEFAULTS).forEach(function (k) { out[k] = saved[k] === undefined ? DEFAULTS[k] : saved[k]; });
   return out;
 }
+
+function getBanner_() { return JSON.parse(props_().getProperty('banner') || '[]'); }
 
 /* الأصناف محفوظة داخل المشروع نفسه (Script Properties)، كل صنف في خانة مستقلة */
 function props_() { return PropertiesService.getScriptProperties(); }
