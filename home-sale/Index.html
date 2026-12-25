@@ -27,7 +27,7 @@
   /* بانر الدار القلّاب */
   .house { position:relative; height:clamp(500px,48vw,690px); background:#4a3f36; overflow:hidden; }
   .track { height:100%; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
-  .track::-webkit-scrollbar, .strip::-webkit-scrollbar { display:none; }
+  .track::-webkit-scrollbar, .strip::-webkit-scrollbar, .thumbs::-webkit-scrollbar, .big::-webkit-scrollbar { display:none; }
   .slide { flex:0 0 100%; min-width:0; height:100%; scroll-snap-align:start; }
   .slide img { display:block; width:100%; height:100%; object-fit:cover; object-position:50% 55%; animation:pan 14s ease-in-out infinite alternate; }
   @keyframes pan { from { object-position:100% 55%; } to { object-position:0% 55%; } }
@@ -59,6 +59,12 @@
   .item { display:flex; flex-direction:column; min-width:0; background:#fff; transition:box-shadow .3s; }
   .info { flex:1; display:flex; flex-direction:column; padding:14px clamp(12px,1.6vw,20px) 18px; }
   .photos { position:relative; aspect-ratio:6/5; overflow:hidden; background:var(--quiet); }
+  .arrow.small { width:36px; height:48px; background:rgba(28,30,31,.62); }
+  .arrow.small.prev { right:0; } .arrow.small.next { left:0; }
+  .thumbs { display:flex; gap:6px; padding:8px clamp(8px,1.2vw,14px) 0; overflow-x:auto; scrollbar-width:none; }
+  .thumbs button { flex:none; width:48px; height:48px; padding:0; border:2px solid transparent; background:var(--quiet); overflow:hidden; opacity:.7; }
+  .thumbs button[aria-current=true] { border-color:var(--gold); opacity:1; }
+  .thumbs img { display:block; width:100%; height:100%; object-fit:cover; }
   .strip { position:absolute; inset:0; display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; }
   .strip button { flex:0 0 100%; min-width:0; height:100%; padding:0; border:0; background:none; overflow:hidden; scroll-snap-align:center; cursor:zoom-in; }
   .strip button:focus-visible { outline-offset:-4px; }
@@ -95,8 +101,14 @@
   footer .btn { background:#2c3436; color:#fff; }
 
   dialog { border:0; padding:0; margin:0; width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; background:#0f1b1e; }
-  dialog img { width:100%; height:100%; object-fit:contain; }
-  dialog button { position:absolute; top:12px; right:12px; min-height:44px; padding:0 18px; border:0; border-radius:99px; background:#fff; color:var(--ink); font-weight:600; }
+  #stage { position:relative; height:100%; display:flex; flex-direction:column; }
+  .big { flex:1; min-height:0; display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .big div { flex:0 0 100%; min-width:0; scroll-snap-align:center; }
+  .big img { display:block; width:100%; height:100%; object-fit:contain; }
+  dialog .thumbs { padding:10px 12px 14px; justify-content:safe center; }
+  dialog .thumbs button { width:60px; height:60px; }
+  dialog .count { top:20px; left:12px; }
+  #close { z-index:1; position:absolute; top:12px; right:12px; min-height:44px; padding:0 18px; border:0; border-radius:99px; background:#fff; color:var(--ink); font-weight:600; }
   @media (prefers-reduced-motion:reduce) { .slide img { animation:none; } .item, .strip img, .order, .dots span { transition:none; } }
 </style>
 </head>
@@ -131,10 +143,10 @@
 </div>
 
 <footer id="contact"><div class="wrap">
-  <div><div class="brand"><svg class="home" viewBox="0 0 40 40" aria-hidden="true"><path d="M4 20L20 6l16 14M9 17v17h22V17M16 34V24h8v10"/></svg><span data-brand></span></div><p>كل غرض معروض بصورته وسعره.</p></div>
+  <div><div class="brand"><svg class="home" viewBox="0 0 40 40" aria-hidden="true"><path d="M4 20L20 6l16 14M9 17v17h22V17M16 34V24h8v10"/></svg><span data-brand></span></div><p>كل غرض معروض بصورته وسعره.</p><p style="font-size:14px">نحسب عدد الزيارات والضغطات فقط، بدون أسماء أو أرقام.</p></div>
   <div><h2>تواصل معنا</h2><a class="btn" data-wa><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8.3 18.9z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .7a4 4 0 0 1-1.7-1.7l.7-1-1-2z"/></svg><span dir="ltr" id="phone"></span></a><p id="area"></p></div>
 </div></footer>
-<dialog id="viewer" aria-label="عرض الصورة"><img id="big" alt=""><button type="button">إغلاق</button></dialog>
+<dialog id="viewer" aria-label="عرض الصورة"><button type="button" id="close">إغلاق</button><div id="stage"></div></dialog>
 
 <script>
 var DATA = <?!= data ?>;
@@ -192,11 +204,11 @@ function startBanner(ids) {
     d.type = 'button';
     d.setAttribute('aria-label', 'صورة ' + (i + 1));
     d.append(el('span'));
-    d.onclick = function () { go(i); };
+    d.onclick = function () { note('b'); go(i); };
     $('dots').append(d);
   });
-  $('prev').onclick = function () { go(goal - 1); };
-  $('next').onclick = function () { go(goal + 1); };
+  $('prev').onclick = function () { note('b'); go(goal - 1); };
+  $('next').onclick = function () { note('b'); go(goal + 1); };
   track.addEventListener('scroll', function () {
     at = Math.round(Math.abs(track.scrollLeft) / track.clientWidth);
     mark();
@@ -211,40 +223,157 @@ function startBanner(ids) {
   arm();
 }
 
+/* ---------- حركة الزوار ---------- */
+/* نحسب الزيارات والضغطات فقط، بدون أي بيانات شخصية. كل ضغطة تُحسب مرة واحدة لكل زيارة */
+var note = (function () {
+  var id, done = {}, queue = [], timer;
+  try {
+    if (localStorage.getItem('hs-pw')) return function () {}; // متصفح صاحب الموقع لا يُحسب
+    var saved = JSON.parse(sessionStorage.getItem('hs-visit') || '{}');
+    id = saved.id;
+    done = saved.done || {};
+  } catch (x) {}
+  id = id || (Math.random().toString(36) + '0000000000').slice(2, 12);
+  function send() {
+    clearTimeout(timer);
+    timer = 0;
+    var keys = queue;
+    queue = [];
+    try {
+      sessionStorage.setItem('hs-visit', JSON.stringify({ id: id, done: done }));
+    } catch (x) {}
+    try {
+      google.script.run.withFailureHandler(function () {}).track(id, matchMedia('(pointer:coarse)').matches ? 'm' : 'd', keys);
+    } catch (x) {}
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden && timer) send(); });
+  timer = setTimeout(send, 1500);
+  return function (key, now) {
+    if (done[key]) return;
+    done[key] = 1;
+    queue.push(key);
+    if (now) send();
+    else if (!timer) timer = setTimeout(send, 4000);
+  };
+})();
+function watchSeen(cards) {
+  if (!window.IntersectionObserver) return;
+  var eye = new IntersectionObserver(function (seen) {
+    seen.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      eye.unobserve(e.target);
+      note('s' + e.target.dataset.id);
+    });
+  }, { threshold: 0.5 });
+  cards.forEach(function (c) { eye.observe(c); });
+}
+
 /* ---------- الأغراض ---------- */
-function gallery(item) {
-  var box = el('div', 'photos'), many = item.photos.length > 1;
-  if (!item.photos.length) { box.append(el('div', 'none', 'بدون صورة')); return box; }
+/* شريط صور يتقلب بالإصبع وبالأسهم وبالصور المصغّرة */
+function slider(track, total, changed) {
+  var at = 0, goal = 0, rest;
+  track.addEventListener('scroll', function () {
+    if (!track.clientWidth) return;
+    var now = Math.min(total - 1, Math.round(Math.abs(track.scrollLeft) / track.clientWidth));
+    if (now !== at) { at = now; changed(at); }
+    clearTimeout(rest);
+    rest = setTimeout(function () { goal = at; }, 200);
+  }, { passive: true });
+  return {
+    step: function (by) { this.go(goal + by); },
+    go: function (i, jump) {
+      goal = (i + total) % total;
+      track.scrollTo({ left: -goal * track.clientWidth, behavior: jump || still.matches ? 'auto' : 'smooth' });
+    }
+  };
+}
+/* الأسهم والعدّاد والصور المصغّرة. يرجع دالة تحدّث الصورة الحالية */
+function controls(box, thumbsBox, photos, move) {
+  [['prev', -1, 'الصورة السابقة'], ['next', 1, 'الصورة التالية']].forEach(function (a) {
+    var b = $(a[0]).cloneNode(true);
+    b.removeAttribute('id');
+    b.hidden = false;
+    b.className = 'arrow small ' + a[0];
+    b.onclick = function () { move.step(a[1]); };
+    box.append(b);
+  });
+  var count = el('span', 'pill count');
+  count.dir = 'ltr';
+  box.append(count);
+  photos.forEach(function (id, i) {
+    var b = el('button'), img = el('img');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'صورة ' + (i + 1));
+    img.alt = '';
+    img.loading = 'lazy';
+    setPhoto(img, id, 160);
+    b.append(img);
+    b.onclick = function () { move.go(i); };
+    thumbsBox.append(b);
+  });
+  var mark = function (at) {
+    count.textContent = at + 1 + ' / ' + photos.length;
+    [].forEach.call(thumbsBox.children, function (b, i) { b.setAttribute('aria-current', i === at); });
+    var t = thumbsBox.children[at], w = thumbsBox.getBoundingClientRect(), r = t.getBoundingClientRect();
+    if (r.left < w.left || r.right > w.right) thumbsBox.scrollBy({ left: r.left + r.width / 2 - w.left - w.width / 2 });
+  };
+  mark(0);
+  return mark;
+}
+function gallery(item, c) {
+  var box = el('div', 'photos'), total = item.photos.length, mark, move;
+  c.append(box);
+  if (!total) { box.append(el('div', 'none', 'بدون صورة')); return box; }
   var strip = el('div', 'strip');
   item.photos.forEach(function (id, i) {
     var b = el('button'), img = el('img');
     b.type = 'button';
-    img.alt = item.name + (many ? '، صورة ' + (i + 1) : '');
+    img.alt = item.name + (total > 1 ? '، صورة ' + (i + 1) : '');
     img.loading = 'lazy';
     setPhoto(img, id, 800);
-    b.onclick = function () {
-      var big = $('big');
-      big.removeAttribute('src');
-      big.alt = img.alt;
-      setPhoto(big, id, 1600);
-      $('viewer').showModal();
-    };
+    b.onclick = function () { note('p' + item.id); view(item, i, move); };
     b.append(img);
     strip.append(b);
   });
   box.append(strip);
-  if (many) {
-    var count = el('span', 'pill count', '1 / ' + item.photos.length);
-    count.dir = 'ltr';
-    strip.addEventListener('scroll', function () {
-      count.textContent = Math.round(Math.abs(strip.scrollLeft) / strip.clientWidth) + 1 + ' / ' + item.photos.length;
-    }, { passive: true });
-    box.append(count);
+  if (total > 1) {
+    var thumbs = el('div', 'thumbs');
+    c.append(thumbs);
+    move = slider(strip, total, function (at) { note('p' + item.id); mark(at); });
+    mark = controls(box, thumbs, item.photos, move);
   }
   return box;
 }
+/* عرض الصور بحجم الشاشة، وعند الإغلاق تبقى البطاقة على نفس الصورة */
+function view(item, start, cardMove) {
+  var stage = $('stage'), track = el('div', 'big'), thumbs = el('div', 'thumbs'), at = start, mark;
+  item.photos.forEach(function (id, i) {
+    var slide = el('div'), img = el('img');
+    img.alt = item.name + '، صورة ' + (i + 1);
+    if (i !== start) img.loading = 'lazy';
+    setPhoto(img, id, 1600);
+    slide.append(img);
+    track.append(slide);
+  });
+  stage.replaceChildren(track);
+  $('viewer').onclose = function () {
+    stage.replaceChildren();
+    if (cardMove) cardMove.go(at, true);
+  };
+  $('viewer').onkeydown = null;
+  $('viewer').showModal();
+  if (item.photos.length < 2) return;
+  stage.append(thumbs);
+  var move = slider(track, item.photos.length, function (i) { at = i; mark(i); });
+  mark = controls(stage, thumbs, item.photos, move);
+  move.go(start, true);
+  $('viewer').onkeydown = function (e) {
+    var by = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+    if (by) { e.preventDefault(); move.step(by); }
+  };
+}
 function card(item) {
-  var c = el('article', 'item ' + item.status), g = gallery(item), cost = el('div', 'cost');
+  var c = el('article', 'item ' + item.status), g = gallery(item, c), cost = el('div', 'cost');
   var closed = { sold: ['مباع', 'تم البيع'], reserved: ['محجوز', 'محجوز حاليًا'] }[item.status];
   if (closed) g.append(el('span', 'pill state', closed[0]));
   var info = el('div', 'info');
@@ -264,9 +393,11 @@ function card(item) {
     a.href = 'https://wa.me/' + S.whatsapp + '?text=' + encodeURIComponent(
       'السلام عليكم،\nبدي أطلب هذا الغرض:\n' + item.name + ' (رقم ' + item.id + ')\nالسعر: ' + item.price + ' ' + S.currency);
     a.rel = 'noopener';
+    a.onclick = function () { note('o' + item.id, true); };
     info.append(a);
   }
-  c.append(g, info);
+  c.append(info);
+  c.dataset.id = item.id;
   return c;
 }
 
@@ -306,18 +437,21 @@ document.querySelectorAll('[data-wa]').forEach(function (a) {
   a.hidden = !S.whatsapp;
   a.href = 'https://wa.me/' + S.whatsapp;
   a.rel = 'noopener';
+  a.onclick = function () { note('w', true); };
 });
 // روابط # لا تعمل داخل إطار Apps Script، فننزل إلى القسم بالكود
 document.querySelectorAll('[data-go]').forEach(function (a) {
   a.onclick = function (e) {
     e.preventDefault();
+    note(a.dataset.go === 'items' ? 'g' : 'c');
     $(a.dataset.go).scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth' });
   };
 });
 if (DATA.banner.length) startBanner(DATA.banner); else $('top').classList.add('bare');
 DATA.items.forEach(function (i) { $('list').append(card(i)); });
 if (!DATA.items.length) $('list').append(el('p', 'empty', 'لا توجد أغراض معروضة حاليًا. ارجع قريبًا.'));
-$('viewer').onclick = function () { this.close(); };
+$('close').onclick = function () { $('viewer').close(); };
+watchSeen(document.querySelectorAll('.item'));
 startMotion();
 </script>
 </body>

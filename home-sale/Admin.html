@@ -23,6 +23,16 @@
   .thumbs { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
   .thumb { width:88px; } .thumb img { width:88px; height:88px; object-fit:cover; border-radius:10px; display:block; background:var(--bg); }
   .thumb button { width:100%; min-height:36px; margin-top:4px; padding:0; font-size:.88rem; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:.94rem; }
+  th, td { padding:8px 6px; border-bottom:1px solid var(--line); text-align:center; }
+  th { font-size:.85rem; color:var(--soft); }
+  th:first-child, td:first-child { text-align:start; overflow-wrap:anywhere; }
+  #sums { margin:14px 0 6px; font-weight:600; }
+  #visitsBox { padding:0; margin:12px 0 0; }
+  #visits { list-style:none; margin:8px 0 0; padding:0; max-height:380px; overflow-y:auto; }
+  #visits li { padding:9px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+  #visits span { display:block; color:var(--soft); font-size:.88rem; }
   .item { display:grid; grid-template-columns:76px 1fr; gap:12px; padding:14px 0; border-top:1px solid var(--line); }
   .item img, .item .ph { display:block; width:76px; height:76px; border-radius:10px; object-fit:cover; background:var(--bg); }
   .grip { margin-top:6px; min-height:44px; border:1px solid var(--line); border-radius:10px; font-size:.9rem; font-weight:600; display:flex; align-items:center; justify-content:center; gap:5px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
@@ -64,6 +74,27 @@
         <a class="btn" id="share">شارك على واتساب</a>
         <a class="btn" id="open">افتح الصفحة</a>
       </div>
+    </section>
+
+    <section>
+      <h2>حركة الزوار</h2>
+      <div class="two">
+        <label>الفترة<select id="period">
+          <option value="today">اليوم</option>
+          <option value="week" selected>آخر 7 أيام</option>
+          <option value="month">آخر 30 يومًا</option>
+          <option value="all">من البداية</option>
+        </select></label>
+        <button type="button" id="refresh">حدّث الأرقام</button>
+      </div>
+      <p id="sums"></p>
+      <div class="scroll"><table id="clicks">
+        <thead><tr><th>الصنف</th><th>شافوه</th><th>فتحوا صوره</th><th>ضغطوا اطلب</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p class="hint" id="others"></p>
+      <details id="visitsBox"><summary>آخر الزيارات بالتفصيل</summary><ol id="visits"></ol></details>
+      <p class="hint">الأرقام عدد زيارات، وكل ضغطة تُحسب مرة لكل زيارة. زياراتك من متصفح مسجّل فيه دخول الإدارة لا تُحسب.</p>
     </section>
 
     <details id="settingsBox">
@@ -122,7 +153,7 @@
 <script>
 var $ = function (id) { return document.getElementById(id); };
 var LABELS = { available: 'متاح', reserved: 'محجوز', sold: 'مباع', hidden: 'مخفي' };
-var password = '', state = null, editing = null, photos = [], timer;
+var password = '', state = null, stats = null, editing = null, photos = [], timer;
 
 function call(name) {
   var args = [].slice.call(arguments, 1);
@@ -159,6 +190,7 @@ function load() {
     if (!data.settings.whatsapp) $('settingsBox').open = true;
     drawItems();
     drawBanner();
+    if (stats) drawStats(); else loadStats().catch(fail);
   });
 }
 function fillSettings() {
@@ -226,6 +258,38 @@ function drawItems() {
     return row;
   }));
 }
+
+/* ---------- حركة الزوار ---------- */
+function loadStats() { return call('adminStats').then(function (s) { stats = s; drawStats(); }); }
+function drawStats() {
+  var n = stats[$('period').value], get = function (k) { return n[k] || 0; };
+  var orders = state.items.reduce(function (sum, i) { return sum + get('o' + i.id); }, 0);
+  $('sums').textContent = 'الزيارات: ' + get('v') + ' · ضغطات اطلب: ' + orders + ' · راسلنا واتساب: ' + get('w');
+  $('others').textContent = 'ضغطات ثانية: شوف الأغراض ' + get('g') + ' · تواصل ' + get('c') + ' · تقليب البانر ' + get('b');
+  var rows = state.items.slice().sort(function (a, b) {
+    return get('o' + b.id) - get('o' + a.id) || get('p' + b.id) - get('p' + a.id) || get('s' + b.id) - get('s' + a.id);
+  }).map(function (i) {
+    var tr = node('tr');
+    tr.append(node('td', i.name), node('td', get('s' + i.id)), node('td', get('p' + i.id)), node('td', get('o' + i.id)));
+    return tr;
+  });
+  $('clicks').hidden = !rows.length;
+  $('clicks').tBodies[0].replaceChildren.apply($('clicks').tBodies[0], rows);
+  var words = { w: 'ضغط راسلنا واتساب', g: 'ضغط شوف الأغراض', c: 'ضغط تواصل', b: 'قلّب صور البانر' };
+  var say1 = function (key) {
+    if (words[key]) return words[key];
+    var item = state.items.filter(function (i) { return i.id === Number(key.slice(1)); })[0];
+    return (key.charAt(0) === 'o' ? 'ضغط اطلب: ' : 'فتح صور: ') + (item ? item.name : 'صنف محذوف');
+  };
+  var list = stats.visits.map(function (v) {
+    var li = node('li'), when = new Date(v.t * 1000).toLocaleString('ar-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+    li.append(node('span', when + (v.d === 'm' ? ' · جوال' : ' · كمبيوتر')), v.a.map(say1).join('، ثم ') || 'تصفّح بدون ما يضغط');
+    return li;
+  });
+  $('visits').replaceChildren.apply($('visits'), list.length ? list : [node('li', 'لسا ما في زيارات')]);
+}
+$('period').onchange = drawStats;
+$('refresh').onclick = function () { busy(this, function () { return loadStats().then(function () { say('تم تحديث الأرقام'); }); }); };
 
 /* ---------- ترتيب الأصناف ---------- */
 function saveOrder(ids) {

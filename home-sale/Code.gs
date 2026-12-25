@@ -152,6 +152,83 @@ function adminDeleteItem(password, id) {
   });
 }
 
+/* ---------- حركة الزوار ---------- */
+/*
+ * الرموز: s شاف الصنف، p فتح صوره، o ضغط اطلب (وبعدها رقم الصنف)،
+ * w راسلنا واتساب، g شوف الأغراض، c تواصل، b قلّب البانر، v زيارة.
+ * stats:اليوم لكل يوم (31 يومًا)، stats:all للمجموع، visits لآخر الزيارات.
+ */
+var EVENT = /^(?:[wgcb]|[spo](\d{1,6}))$/;
+var MAX_TRACK_PER_HOUR = 500; // حتى لا يستهلك أحد حصة جوجل اليومية ويتعطل الموقع
+
+/** الوظيفة الوحيدة المفتوحة للزوار. لا ترجع أي بيانات */
+function track(visitId, device, keys) {
+  if (!/^[a-z0-9]{10}$/.test(visitId) || !Array.isArray(keys)) return;
+  var now = new Date();
+  var cache = CacheService.getScriptCache();
+  var slot = 'track:' + Math.floor(now.getTime() / 3600000);
+  var used = Number(cache.get(slot) || 0);
+  if (used >= MAX_TRACK_PER_HOUR) return;
+  cache.put(slot, String(used + 1), 3600);
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return;
+  try {
+    var all = props_().getProperties();
+    var today = 'stats:' + day_(now);
+    var visits = JSON.parse(all.visits || '[]');
+    var visit = visits.filter(function (v) { return v.i === visitId; })[0];
+    var fresh = [];
+    if (!visit) {
+      visit = { i: visitId, t: Math.floor(now.getTime() / 1000), d: device === 'm' ? 'm' : 'd', a: [] };
+      visits.unshift(visit);
+      fresh.push('v');
+    }
+    keys.slice(0, 200).forEach(function (key) {
+      var m = EVENT.exec(key);
+      if (!m || (m[1] && !all['item:' + m[1]]) || fresh.indexOf(key) >= 0 || visit.a.indexOf(key) >= 0) return;
+      fresh.push(key);
+      if (key.charAt(0) !== 's' && visit.a.length < 40) visit.a.push(key);
+    });
+    if (!fresh.length) return;
+    while (visits.length > 60 || JSON.stringify(visits).length > 8000) visits.pop();
+    var out = { visits: JSON.stringify(visits) };
+    [today, 'stats:all'].forEach(function (name) {
+      var sums = JSON.parse(all[name] || '{}');
+      fresh.forEach(function (key) { sums[key] = (sums[key] || 0) + 1; });
+      var text = JSON.stringify(sums);
+      if (text.length < 8800) out[name] = text;
+    });
+    props_().setProperties(out);
+    if (!all[today]) {
+      var oldest = 'stats:' + day_(new Date(now.getTime() - 31 * 86400000));
+      Object.keys(all).forEach(function (k) {
+        if (/^stats:\d/.test(k) && k < oldest) props_().deleteProperty(k);
+      });
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function adminStats(password) {
+  check_(password);
+  var all = props_().getProperties();
+  var now = Date.now();
+  var sum = function (days) {
+    var from = 'stats:' + day_(new Date(now - (days - 1) * 86400000)), out = {};
+    Object.keys(all).forEach(function (k) {
+      if (!/^stats:\d/.test(k) || k < from) return;
+      var one = JSON.parse(all[k]);
+      Object.keys(one).forEach(function (key) { out[key] = (out[key] || 0) + one[key]; });
+    });
+    return out;
+  };
+  return { today: sum(1), week: sum(7), month: sum(30), all: JSON.parse(all['stats:all'] || '{}'), visits: JSON.parse(all.visits || '[]') };
+}
+
+function day_(date) { return Utilities.formatDate(date, 'Asia/Hebron', 'yyyy-MM-dd'); }
+
 /* ---------- أدوات داخلية ---------- */
 
 function check_(password) {
