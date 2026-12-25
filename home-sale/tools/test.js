@@ -34,8 +34,8 @@ const F=()=>B;await add('طاولة </script><b>سفرة','خشب زان مع 6 
 await add('غسالة','تعمل بشكل ممتاز','','1,250.5',[F('curtains'),F('rug')]);
 await add('مكتب','','200','150',[]);
 await p.fill('[name=name]','x');await p.fill('[name=oldPrice]','5');await p.fill('[name=price]','9');await p.click('#save');await p.getByText('أعلى من السعر').waitFor();await p.waitForFunction(()=>!document.querySelector('#app').inert);
-await p.locator('.item select').nth(0).selectOption('sold');await p.getByText('تم تغيير الحالة').waitFor();
-await p.locator('.item select').nth(1).selectOption('reserved');await p.waitForTimeout(200);
+await p.locator('.item select:not(.place)').nth(0).selectOption('sold');await p.getByText('تم تغيير الحالة').waitFor();
+await p.locator('.item select:not(.place)').nth(1).selectOption('reserved');await p.waitForTimeout(200);
 await p.screenshot({path:S+'/admin.png',fullPage:true});
 await p.waitForFunction(()=>document.querySelector('#msg').hidden);
 const live=()=>p.waitForFunction(()=>!document.querySelector('#app').inert);fs.writeFileSync(S+'/a.png',A);const I=()=>S+'/a.png';
@@ -63,5 +63,16 @@ await p.evaluate(()=>scrollTo(0,0));await p.waitForTimeout(300);await p.reload()
 await p.reload();await p.evaluate(()=>scrollTo(0,900));await p.waitForTimeout(250);assert(await p.evaluate(()=>document.getAnimations().filter(a=>a.effect.target.closest('main')).length)>0);await p.waitForTimeout(1600);assert(await p.evaluate(()=>[...document.querySelectorAll('.item')].every(c=>getComputedStyle(c).opacity==='1')));
 const dk=await b.newPage({viewport:{width:1300,height:900}});await dk.route(/googleusercontent/,r=>r.fulfill({contentType:'image/jpeg',body:files[r.request().url().match(/photoid_\d+/)[0]]}));await dk.route(/googleapis/,r=>r.abort());await dk.goto('http://localhost:8123/');await dk.waitForTimeout(2200);await dk.screenshot({path:S+'/desk.png',fullPage:true});await dk.close();
 const bx=await p.locator('.photos').first().boundingBox();assert(Math.abs(bx.width-bx.height*1.2)<1);await p.evaluate(()=>{const s=document.querySelector('.strip');s.scrollLeft=-s.clientWidth});await p.waitForFunction(()=>document.querySelector('.count').textContent==='2 / 2');await p.locator('.strip button').first().click();assert(await p.locator('dialog').isVisible());await p.click('dialog button');assert(!await p.locator('dialog').isVisible());
-await p.goto('http://localhost:8123/?p=admin');await p.waitForSelector('.item');const del=p.locator('.item .danger').first();await del.click();assert.equal(Object.keys(props).filter(k=>/^item:/.test(k)).length,3);await p.locator('.item .danger').first().click();await p.waitForFunction(()=>document.querySelector('#total').textContent==='2');
+// ترتيب الأصناف: قائمة المكان، السحب بالماوس، السحب بالإصبع، ثم الصفحة العامة
+await p.goto('http://localhost:8123/?p=admin');await p.waitForSelector('.item');
+const ids=()=>p.evaluate(()=>[...document.querySelectorAll('#items .item')].map(n=>+n.dataset.id)),order=async w=>{await p.waitForFunction(o=>!document.querySelector('#app').inert&&[...document.querySelectorAll('#items .item')].map(n=>n.dataset.id).join()===o,w.join(),{timeout:5000}).catch(()=>{});assert.deepEqual(await ids(),w);assert.deepEqual(JSON.parse(props.order),w)};
+assert.deepEqual(await ids(),[3,2,1]);await p.locator('.place').nth(2).selectOption('0');await order([1,3,2]);
+await p.locator('#items').scrollIntoViewIfNeeded();
+const spot=async i=>{const r=await p.locator('.grip').nth(i).boundingBox();return [r.x+r.width/2,r.y+r.height/2]},rowTop=async i=>(await p.locator('#items .item').nth(i).boundingBox()).y;
+await p.evaluate(()=>scrollTo(0,document.body.scrollHeight));let g=await spot(2),to=await rowTop(0)+8;await p.mouse.move(...g);await p.mouse.down();await p.mouse.move(g[0],to,{steps:8});await p.waitForTimeout(120);await p.screenshot({path:S+'/drag.png'});await p.mouse.up();await order([2,1,3]);
+await p.evaluate(()=>scrollTo(0,document.body.scrollHeight));g=await spot(0);to=await rowTop(1)+130;const cdp=await p.context().newCDPSession(p),tch=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y===undefined?[]:[{x:g[0],y}]});
+await tch('touchStart',g[1]);for(let k=1;k<=8;k++)await tch('touchMove',g[1]+(to-g[1])*k/8);await p.waitForTimeout(120);await tch('touchEnd');await order([1,2,3]);
+await p.locator('.place').nth(1).selectOption('0');await order([2,1,3]);
+await p.goto('http://localhost:8123/');assert.deepEqual(await p.locator('.item h3').allTextContents(),['غسالة','طاولة </script><b>سفرة','مكتب']);
+props.order='[2,1]';await p.goto('http://localhost:8123/?p=admin');await p.waitForSelector('.item');const del=p.locator('.item .danger').first();await del.click();assert.equal(Object.keys(props).filter(k=>/^item:/.test(k)).length,3);await p.locator('.item .danger').first().click();await p.waitForFunction(()=>document.querySelector('#total').textContent==='2');
 assert.deepEqual(errs,[]);console.log('ALL OK, screenshots in '+S);await b.close();process.exit()})().catch(async e=>{console.error(e.stack.slice(0,500));console.log(await P.textContent('#msg',{timeout:300}).catch(()=>0));await P.screenshot({path:S+'/err.png'});process.exit(1)});

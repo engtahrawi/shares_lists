@@ -32,7 +32,7 @@ function publicItems_() {
   return readItems_()
     .filter(function (i) { return i.status !== 'hidden' && i.name && i.price > 0; })
     .sort(function (a, b) {
-      return (a.status === 'sold') - (b.status === 'sold') || b.id - a.id;
+      return (a.status === 'sold') - (b.status === 'sold'); // المباع آخر الصفحة، والباقي بترتيب الإدارة
     });
 }
 
@@ -43,7 +43,7 @@ function adminLoad(password) {
   return {
     settings: getSettings_(),
     banner: getBanner_(),
-    items: readItems_().sort(function (a, b) { return b.id - a.id; }),
+    items: readItems_(),
     url: ScriptApp.getService().getUrl()
   };
 }
@@ -74,6 +74,19 @@ function adminSaveBanner(password, ids) {
     props_().setProperty('banner', JSON.stringify(clean));
     trash_(removed);
     return clean;
+  });
+}
+
+/** يحفظ ترتيب عرض الأصناف (أرقام الأصناف بالترتيب المطلوب) */
+function adminSaveOrder(password, ids) {
+  check_(password);
+  return withLock_(function () {
+    var known = readItems_().map(function (i) { return i.id; });
+    var clean = (ids || []).map(Number).filter(function (id, i, all) {
+      return known.indexOf(id) >= 0 && all.indexOf(id) === i;
+    });
+    props_().setProperty('order', JSON.stringify(clean));
+    return true;
   });
 }
 
@@ -176,11 +189,14 @@ function getBanner_() { return JSON.parse(props_().getProperty('banner') || '[]'
 /* الأصناف محفوظة داخل المشروع نفسه (Script Properties)، كل صنف في خانة مستقلة */
 function props_() { return PropertiesService.getScriptProperties(); }
 
+/** الأصناف بترتيب الإدارة. الصنف الجديد الذي لم يُرتَّب بعد يظهر في الأول */
 function readItems_() {
   var all = props_().getProperties();
+  var order = JSON.parse(all.order || '[]');
   return Object.keys(all)
     .filter(function (k) { return k.indexOf('item:') === 0; })
-    .map(function (k) { return JSON.parse(all[k]); });
+    .map(function (k) { return JSON.parse(all[k]); })
+    .sort(function (a, b) { return order.indexOf(a.id) - order.indexOf(b.id) || b.id - a.id; });
 }
 
 function getItem_(id) {

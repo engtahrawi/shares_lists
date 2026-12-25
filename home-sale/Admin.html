@@ -24,7 +24,10 @@
   .thumb { width:88px; } .thumb img { width:88px; height:88px; object-fit:cover; border-radius:10px; display:block; background:var(--bg); }
   .thumb button { width:100%; min-height:36px; margin-top:4px; padding:0; font-size:.88rem; }
   .item { display:grid; grid-template-columns:76px 1fr; gap:12px; padding:14px 0; border-top:1px solid var(--line); }
-  .item > img, .item > .ph { width:76px; height:76px; border-radius:10px; object-fit:cover; background:var(--bg); }
+  .item img, .item .ph { display:block; width:76px; height:76px; border-radius:10px; object-fit:cover; background:var(--bg); }
+  .grip { margin-top:6px; min-height:44px; border:1px solid var(--line); border-radius:10px; font-size:.9rem; font-weight:600; display:flex; align-items:center; justify-content:center; gap:5px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .item.held { background:#d9e8e0; box-shadow:0 0 0 8px #d9e8e0; border-radius:4px; }
+  .item.held .grip { cursor:grabbing; background:#fff; }
   .item b { overflow-wrap:anywhere; }
   .item .row { margin-top:8px; } .item select { width:auto; margin:0; }
   #msg { position:fixed; inset:auto 16px 16px; max-width:608px; margin:auto; padding:12px 16px; border-radius:12px; background:var(--ink); color:#fff; }
@@ -109,6 +112,7 @@
 
     <section>
       <h2>الأصناف (<span id="total">0</span>)</h2>
+      <p class="hint" id="orderHint">الأصناف تظهر للناس بهذا الترتيب. لتغييره اسحب الصنف من زر «اسحب»، أو اختر رقم مكانه. المباع ينزل آخر الصفحة لحاله.</p>
       <div id="items"></div>
     </section>
   </div>
@@ -164,13 +168,15 @@ function fillSettings() {
 }
 function drawItems() {
   $('total').textContent = state.items.length;
-  $('items').replaceChildren.apply($('items'), state.items.map(function (item) {
-    var row = node('div'), info = node('div'), pic;
+  $('orderHint').hidden = state.items.length < 2;
+  $('items').replaceChildren.apply($('items'), state.items.map(function (item, index) {
+    var row = node('div'), info = node('div'), side = node('div'), pic;
+    row.dataset.id = item.id;
     row.className = 'item';
     if (item.photos[0]) { pic = node('img'); pic.alt = ''; pic.loading = 'lazy'; pic.src = photoUrl(item.photos[0]); }
     else { pic = node('div'); pic.className = 'ph'; }
     var cur = state.settings.currency;
-    info.append(node('b', item.id + '. ' + item.name),
+    info.append(node('b', item.name + ' (رقم ' + item.id + ')'),
       node('div', item.price + ' ' + cur + (item.oldPrice ? ' (قبل الخصم ' + item.oldPrice + ')' : '')));
     var actions = node('div');
     actions.className = 'row';
@@ -196,11 +202,81 @@ function drawItems() {
       });
     });
     del.className = 'danger';
+    if (state.items.length > 1) {
+      var place = node('select');
+      place.className = 'place';
+      place.setAttribute('aria-label', 'مكان ' + item.name);
+      state.items.forEach(function (x, i) { place.add(new Option('المكان ' + (i + 1), i, false, i === index)); });
+      place.onchange = function () {
+        var ids = state.items.map(function (x) { return x.id; });
+        ids.splice(place.value, 0, ids.splice(index, 1)[0]);
+        saveOrder(ids).then(function () {
+          var moved = $('items').querySelector('[data-id="' + item.id + '"]');
+          moved.scrollIntoView({ block: 'nearest' });
+          moved.querySelector('.place').focus({ preventScroll: true });
+        });
+      };
+      actions.append(place);
+      side.append(grip(row));
+    }
     actions.append(sel, button('تعديل', function () { edit(item); }), del);
     info.append(actions);
-    row.append(pic, info);
+    side.prepend(pic);
+    row.append(side, info);
     return row;
   }));
+}
+
+/* ---------- ترتيب الأصناف ---------- */
+function saveOrder(ids) {
+  return locked(function () {
+    return call('adminSaveOrder', ids).then(function () {
+      state.items.sort(function (a, b) { return ids.indexOf(a.id) - ids.indexOf(b.id); });
+      say('تم حفظ الترتيب');
+    });
+  }).then(drawItems); // إذا فشل الحفظ يرجع الترتيب القديم
+}
+/* مقبض السحب، يعمل بالماوس وبالإصبع */
+function grip(row) {
+  var g = node('span', '⇅ اسحب'), y = 0, frame = 0;
+  g.className = 'grip';
+  g.setAttribute('aria-hidden', 'true'); // البديل لقارئ الشاشة ولوحة المفاتيح: قائمة المكان
+  // نحرّك الصفوف المجاورة لا الصف الممسوك، حتى لا ينقطع السحب
+  var place = function () {
+    var next, prev, r;
+    while ((next = row.nextElementSibling) && (r = next.getBoundingClientRect()) && y > r.top + r.height / 2) row.before(next);
+    while ((prev = row.previousElementSibling) && (r = prev.getBoundingClientRect()) && y < r.top + r.height / 2) row.after(prev);
+  };
+  var tick = function () {
+    var edge = 70, step = y < edge ? y - edge : y > innerHeight - edge ? y - innerHeight + edge : 0;
+    if (step) scrollBy(0, Math.max(-14, Math.min(14, step / 4)));
+    place();
+    frame = requestAnimationFrame(tick);
+  };
+  var end = function () {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    row.classList.remove('held');
+  };
+  g.onpointerdown = function (e) {
+    if (e.button || frame) return;
+    e.preventDefault();
+    g.setPointerCapture(e.pointerId);
+    y = e.clientY;
+    row.classList.add('held');
+    frame = requestAnimationFrame(tick);
+  };
+  g.onpointermove = function (e) { if (frame) y = e.clientY; };
+  g.onpointerup = function (e) {
+    if (!frame) return;
+    y = e.clientY;
+    place();
+    end();
+    var ids = [].map.call($('items').children, function (n) { return Number(n.dataset.id); });
+    if (ids.some(function (id, i) { return id !== state.items[i].id; })) saveOrder(ids);
+  };
+  g.onpointercancel = function () { if (frame) { end(); drawItems(); } };
+  return g;
 }
 
 /* زر يحتاج ضغطتين حتى لا يحصل حذف بالخطأ */
