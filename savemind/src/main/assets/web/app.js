@@ -130,6 +130,17 @@
     S.links.forEach(function (l) { if (!l.archived && l.collection_id === cid) n++; });
     return n;
   }
+  /** Links in a collection (or the Inbox, for null) that are not archived and not completed. */
+  function openIn(cid) {
+    var n = 0;
+    S.links.forEach(function (l) { if (!l.archived && l.collection_id === cid && !l.completed_at) n++; });
+    return n;
+  }
+  /** "10/40 open", or "0 links" for an empty collection. */
+  function openOfTotal(cid) {
+    var n = countIn(cid);
+    return n ? openIn(cid) + '/' + n + ' open' : '0 links';
+  }
   function inboxItems() {
     return S.links.filter(function (l) { return !l.reviewed && !l.archived; });
   }
@@ -405,7 +416,7 @@
         var due = deadlines.filter(function (l) { return l.collection_id === c.id; }).length;
         return '<button class="card tap" data-go="#/c/' + c.id + '"><div class="tile" style="background:' + col[0] + ';color:' + col[1] + '">'
           + esc(initials(c.name)) + '</div><p class="t clamp2" dir="auto">' + esc(c.name) + '</p><span class="src">'
-          + n + ' link' + (n === 1 ? '' : 's') + (due ? ' · ' + due + ' deadline' + (due === 1 ? '' : 's') : '') + '</span></button>';
+          + openOfTotal(c.id) + (due ? ' · ' + due + ' deadline' + (due === 1 ? '' : 's') : '') + '</span></button>';
       }).join('') + '</div>';
     }
     var recent = S.links.filter(function (l) { return !l.archived; }).slice(0, desk ? 8 : 10);
@@ -1722,11 +1733,11 @@
     if (collMode === 'countries') return h + viewCountriesList() + '</div>';
     var inboxCount = countIn(null);
     h += '<button class="card rowcard tap" data-tab="#/inbox"><div class="thumb" style="font-size:15px">IN</div><div class="col grow"><p class="t">Inbox</p><span class="src">Without a collection · ' + inboxCount + '</span></div></button>';
-    S.collections.forEach(function (c) {
+    // Empty collections go to the bottom; the rest keep their order.
+    S.collections.filter(function (c) { return countIn(c.id) > 0; }).concat(S.collections.filter(function (c) { return !countIn(c.id); })).forEach(function (c) {
       var col = colorOf(c);
-      var n = countIn(c.id);
       h += '<button class="card rowcard tap" data-go="#/c/' + c.id + '"><div class="thumb" style="background:' + col[0] + ';color:' + col[1] + ';font-size:15px">' + esc(initials(c.name)) + '</div>'
-        + '<div class="col grow"><p class="t" dir="auto">' + esc(c.name) + '</p><span class="src">' + n + ' link' + (n === 1 ? '' : 's') + ' · updated ' + esc(ago(c.updated_at).replace('just now', 'now')) + '</span></div></button>';
+        + '<div class="col grow"><p class="t" dir="auto">' + esc(c.name) + '</p><span class="src">' + openOfTotal(c.id) + ' · updated ' + esc(ago(c.updated_at).replace('just now', 'now')) + '</span></div></button>';
     });
     var fav = S.links.filter(function (l) { return l.favorite && !l.archived; }).length;
     var arch = S.links.filter(function (l) { return l.archived; }).length;
